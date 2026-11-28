@@ -1,0 +1,405 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "jsr:@supabase/supabase-js@2";
+import webpush from "npm:web-push@3.6.7";
+
+const VAPID_PUBLIC_KEY = "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U";
+const STAFF_ROLES = ["teacher", "bursar", "store_keeper", "librarian"];
+const RESELLER_AUDIENCES = new Set(["all_staff", "admins_only", "teachers_only", "bursars_only", "parents_only", "students_only"]);
+const ADMIN_AUDIENCES = new Set(["all_staff", "specific_staff", "specific_individuals", "class_parents", "all_parents", "class_students", "all_students"]);
+const MAX_RECIPIENTS = 10000;
+const MAX_MESSAGE_LENGTH = 1800;
+
+type Profile = { id: string; role: string; school_id: string | null; first_name?: string | null; last_name?: string | null; is_active?: boolean | null };
+type Recipient = { id: string; role: string };
+
+function corsHeaders(origin: string | null) {
+  const allowed = new Set([
+    "https://zamifu.company",
+    "https://zamifu-analytics.vercel.app",
+    "https://zamifu-analytics-goldgain-3350s-projects.vercel.app",
+  ]);
+  const localOrigin = !!origin && /^https?:\/\/localhost(?::\d+)?$/.test(origin);
+  const headers: Record<string, string> = {
+    "Access-Control-Allow-Headers": "authorization, apikey, x-client-info, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Vary": "Origin",
+  };
+  if (!origin || allowed.has(origin) || localOrigin) headers["Access-Control-Allow-Origin"] = origin || "https://zamifu.company";
+  return headers;
+}
+
+function json(body: unknown, status = 200, headers: Record<string, string> = {}) {
+  return new Response(JSON.stringify(body), { status, headers: { ...headers, "Content-Type": "application/json" } });
+}
+
+function cleanText(value: unknown, max: number) {
+  return String(value ?? "").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trim().slice(0, max);
+}
+
+function unique<T>(values: T[]) {
+  return [...new Set(values)];
+}
+
+async function fetchAllRows(buildQuery: () => any, maxRows = MAX_RECIPIENTS + 1) {
+  const rows: any[] = [];
+  const pageSize = 1000;
+  while (rows.length < maxRows) {
+    const { data, error } = await buildQuery().range(rows.length, Math.min(rows.length + pageSize - 1, maxRows - 1));
+    if (error) throw error;
+    const page = data || [];
+    rows.push(...page);
+    if (page.length < pageSize) break;
+  }
+  return rows.slice(0, maxRows);
+}
+
+function endpointAllowed(raw: unknown): raw is string {
+  if (typeof raw !== "string" || raw.length > 2048) return false;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:") return false;
+    const host = url.hostname.toLowerCase();
+    return host === "fcm.googleapis.com" || host === "android.googleapis.com" ||
+      host === "web.push.apple.com" || host === "api.push.apple.com" ||
+      host === "updates.push.services.mozilla.com" || host.endsWith(".push.services.mozilla.com") ||
+      host === "notify.windows.com" || host.endsWith(".notify.windows.com");
+  } catch { return false; }
+}
+
+async function getActor(admin: any, id: string): Promise<Profile | null> {
+  const { data, error } = await admin.from("profiles")
+    .select("id, role, school_id, first_name, last_name, is_active")
+    .eq("id", id).maybeSingle();
+  if (error) throw error;
+  return data && data.is_active !== false ? data as Profile : null;
+}
+
+async function resellerSchoolIds(userClient: any): Promise<Array<{ id: string; name: string }>> {
+  const { data, error } = await userClient.rpc("get_reseller_communication_schools");
+  if (error) throw new Error("Unable to verify reseller school access.");
+  return (data || []).map((row: any) => ({ id: String(row.id), name: String(row.name || "School") }));
+}
+
+async function schoolScope(admin: any, userClient: any, actor: Profile, schoolId: string) {
+  if (!schoolId) throw new Error("Choose a school.");
+  if (actor.role === "school_admin") {
+    if (!actor.school_id || actor.school_id !== schoolId) throw new Error("You can only message users in your own school.");
+    const { data, error } = await admin.from("schools").select("id, name").eq("id", schoolId).maybeSingle();
+    if (error) throw error;
+    if (!data) throw new Error("School not found.");
+    return data;
+  }
+  if (actor.role === "reseller_super_admin") {
+    const schools = await resellerSchoolIds(userClient);
+    const match = schools.find((school) => school.id === schoolId);
+    if (!match) throw new Error("This school is outside your reseller account.");
+    return match;
+  }
+  throw new Error("Only School Admins and Reseller Admins can send targeted notifications.");
+}
+
+async function profileRecipients(admin: any, schoolId: string, roles: string[]): Promise<Recipient[]> {
+  if (!roles.length) return [];
+  const rows = await fetchAllRows(() => admin.from("profiles").select("id, role")
+    .eq("school_id", schoolId).eq("is_active", true).in("role", roles).order("id"));
+  return rows.map((row: any) => ({ id: row.id, role: row.role }));
+}
+
+async function studentsInClass(admin: any, schoolId: string, classId: string | null) {
+  return await fetchAllRows(() => {
+    let query = admin.from("students").select("id, profile_id, parent_id")
+      .eq("school_id", schoolId).eq("is_active", true).order("id");
+    if (classId) query = query.eq("class_id", classId);
+    return query;
+  });
+}
+
+async function activeStudentRecipients(admin: any, schoolId: string, students: any[]): Promise<Recipient[]> {
+  const studentProfileIds = new Set(students.map((row) => row.profile_id).filter((id: unknown): id is string => typeof id === "string"));
+  if (!studentProfileIds.size) return [];
+  const profiles = await profileRecipients(admin, schoolId, ["student"]);
+  return profiles.filter((profile) => studentProfileIds.has(profile.id));
+}
+
+async function linkedParentRecipients(admin: any, schoolId: string, students: any[]): Promise<Recipient[]> {
+  const studentIds = students.map((row) => row.id).filter(Boolean);
+  const parentIds = new Set(students.map((row) => row.parent_id).filter((id: unknown): id is string => typeof id === "string"));
+  for (let index = 0; index < studentIds.length; index += 250) {
+    const batch = studentIds.slice(index, index + 250);
+    const links = await fetchAllRows(() => admin.from("parent_student_links").select("parent_id")
+      .in("student_id", batch).order("parent_id"), Math.min(MAX_RECIPIENTS * 2, 20001));
+    for (const row of links) if (typeof row.parent_id === "string") parentIds.add(row.parent_id);
+  }
+  if (!parentIds.size) return [];
+  const profiles = await profileRecipients(admin, schoolId, ["parent"]);
+  return profiles.filter((profile) => parentIds.has(profile.id));
+}
+
+async function resolveAudience(admin: any, actor: Profile, schoolId: string, audience: string, classId: string | null, userIds: unknown): Promise<Recipient[]> {
+  if (actor.role === "reseller_super_admin") {
+    if (!RESELLER_AUDIENCES.has(audience)) throw new Error("That audience is not available to Reseller Admins.");
+    const roles: Record<string, string[]> = {
+      all_staff: STAFF_ROLES,
+      admins_only: ["school_admin"],
+      teachers_only: ["teacher"],
+      bursars_only: ["bursar"],
+      parents_only: ["parent"],
+      students_only: ["student"],
+    };
+    return profileRecipients(admin, schoolId, roles[audience]);
+  }
+  if (actor.role !== "school_admin" || !ADMIN_AUDIENCES.has(audience)) throw new Error("That audience is not available to your role.");
+  if (audience === "all_staff") return profileRecipients(admin, schoolId, STAFF_ROLES);
+  if (audience === "specific_staff" || audience === "specific_individuals") {
+    if (!Array.isArray(userIds) || userIds.length === 0 || userIds.length > 200) throw new Error("Select one or more staff members.");
+    const ids = unique(userIds.filter((id): id is string => typeof id === "string" && id.length <= 64));
+    if (ids.length !== userIds.length) throw new Error("Invalid staff selection.");
+    const recipients = await profileRecipients(admin, schoolId, audience === "specific_staff" ? STAFF_ROLES : [...STAFF_ROLES, "school_admin"]);
+    const byId = new Map(recipients.map((row) => [row.id, row]));
+    const selected = ids.map((id) => byId.get(id)).filter((row): row is Recipient => !!row);
+    if (selected.length !== ids.length) throw new Error("The selected staff list changed. Refresh and choose active staff in your school.");
+    return selected;
+  }
+  if (audience === "all_parents") return profileRecipients(admin, schoolId, ["parent"]);
+  if (audience === "all_students") {
+    const students = await studentsInClass(admin, schoolId, null);
+    return activeStudentRecipients(admin, schoolId, students);
+  }
+  if (audience === "class_parents" || audience === "class_students") {
+    if (!classId) throw new Error("Choose a class.");
+    const { data: schoolClass, error: classError } = await admin.from("classes").select("id")
+      .eq("id", classId).eq("school_id", schoolId).eq("is_active", true).maybeSingle();
+    if (classError) throw classError;
+    if (!schoolClass) throw new Error("The selected class is not active in this school.");
+    const students = await studentsInClass(admin, schoolId, classId);
+    if (audience === "class_students") {
+      return activeStudentRecipients(admin, schoolId, students);
+    }
+    return linkedParentRecipients(admin, schoolId, students);
+  }
+  throw new Error("Unsupported audience.");
+}
+
+async function pushOnlyToRecipients(admin: any, recipients: Recipient[], payload: { title: string; body: string; url: string }) {
+  const ids = unique(recipients.map((row) => row.id));
+  if (!ids.length) return { attempted: 0, sent: 0, failed: 0, warning: null as string | null };
+  const subscriptions: any[] = [];
+  try {
+    for (let start = 0; start < ids.length; start += 250) {
+      const batchIds = ids.slice(start, start + 250);
+      const rows = await fetchAllRows(() => admin.from("targeted_push_subscriptions")
+        .select("user_id, endpoint, p256dh, auth, subscription").in("user_id", batchIds).order("id"), 5001);
+      subscriptions.push(...rows);
+    }
+  } catch {
+    return { attempted: 0, sent: 0, failed: 0, warning: "Notifications saved; push subscriptions could not be read." };
+  }
+  const eligible = subscriptions.filter((row: any) => endpointAllowed(row.endpoint || row.subscription?.endpoint) &&
+    (row.p256dh || row.subscription?.keys?.p256dh) && (row.auth || row.subscription?.keys?.auth));
+  if (!eligible.length) return { attempted: 0, sent: 0, failed: 0, warning: null as string | null };
+  const privateKey = Deno.env.get("VAPID_PRIVATE_KEY");
+  if (!privateKey) return { attempted: eligible.length, sent: 0, failed: eligible.length, warning: "VAPID_PRIVATE_KEY is not configured." };
+  let sent = 0;
+  let failed = 0;
+  try {
+    webpush.setVapidDetails("https://zamifu.company", VAPID_PUBLIC_KEY, privateKey);
+  } catch {
+    return { attempted: eligible.length, sent: 0, failed: eligible.length, warning: "VAPID configuration is invalid." };
+  }
+  const message = JSON.stringify({ title: payload.title, body: payload.body, url: payload.url || "/" });
+  for (let start = 0; start < eligible.length; start += 8) {
+    const group = eligible.slice(start, start + 8);
+    const results = await Promise.all(group.map(async (row: any) => {
+      const subscription = {
+        endpoint: row.endpoint || row.subscription.endpoint,
+        keys: {
+          p256dh: row.p256dh || row.subscription?.keys?.p256dh,
+          auth: row.auth || row.subscription?.keys?.auth,
+        },
+      };
+      try {
+        await webpush.sendNotification(subscription, message, { TTL: 86400 });
+        sent++;
+      } catch (error: any) {
+        failed++;
+        const status = Number(error?.statusCode || error?.status || 0);
+        if (status === 404 || status === 410) {
+          await admin.from("targeted_push_subscriptions").delete().eq("endpoint", subscription.endpoint);
+        }
+      }
+    }));
+    void results;
+  }
+  return { attempted: eligible.length, sent, failed, warning: null as string | null };
+}
+
+async function insertNotifications(admin: any, actor: Profile, school: any, audience: string, classId: string | null, recipients: Recipient[], title: string, message: string, type = "targeted_message", actionUrl: string | null = null) {
+  if (recipients.length > MAX_RECIPIENTS) throw new Error(`This audience is larger than the ${MAX_RECIPIENTS.toLocaleString()} recipient safety limit.`);
+  if (!recipients.length) return { notifications_created: 0, push: { attempted: 0, sent: 0, failed: 0, warning: null } };
+  const rows = recipients.map((recipient) => ({
+    target_user_id: recipient.id,
+    school_id: school.id,
+    sender_id: actor.id,
+    target_role: recipient.role,
+    target_group: audience,
+    target_class_id: classId,
+    title,
+    message,
+    type,
+    is_read: false,
+    action_url: actionUrl,
+    created_at: new Date().toISOString(),
+  }));
+  const { error } = await admin.from("targeted_notifications").insert(rows);
+  if (error) throw new Error("Unable to save notifications. Please retry.");
+  const push = await pushOnlyToRecipients(admin, recipients, { title, body: message, url: actionUrl || "/" });
+  return { notifications_created: rows.length, push };
+}
+
+async function getOptions(admin: any, userClient: any, actor: Profile) {
+  if (actor.role === "reseller_super_admin") {
+    const schools = await resellerSchoolIds(userClient);
+    return { schools, classes: [], staff: [] };
+  }
+  if (actor.role !== "school_admin" || !actor.school_id) throw new Error("Only School Admins and Reseller Admins can use this composer.");
+  const [{ data: school, error: schoolError }, { data: classes, error: classError }] = await Promise.all([
+    admin.from("schools").select("id, name").eq("id", actor.school_id).maybeSingle(),
+    admin.from("classes").select("id, name, stream, stream_name").eq("school_id", actor.school_id).eq("is_active", true).order("name").limit(1000),
+  ]);
+  if (schoolError || classError) throw new Error("Unable to load notification audiences.");
+  const staffRows = await fetchAllRows(() => admin.from("profiles").select("id, role, first_name, last_name")
+    .eq("school_id", actor.school_id).eq("is_active", true).in("role", STAFF_ROLES).order("first_name"), 2000);
+  return {
+    schools: school ? [school] : [],
+    classes: classes || [],
+    staff: staffRows.map((row: any) => ({ id: row.id, role: row.role, name: `${row.first_name || ""} ${row.last_name || ""}`.trim() || "Staff member" })),
+    individuals: (await fetchAllRows(() => admin.from("profiles").select("id, role, first_name, last_name").eq("school_id", actor.school_id).eq("is_active", true).in("role", [...STAFF_ROLES, "school_admin"]).order("first_name"), 5000)).map((row: any) => ({ id: row.id, role: row.role, name: `${row.first_name || ""} ${row.last_name || ""}`.trim() || "User" })),
+  };
+}
+
+async function handleSystemNotice(admin: any, actor: Profile, body: any) {
+  if (actor.role !== "school_admin" || !actor.school_id) throw new Error("This results notice is restricted to the School Admin for the class.");
+  const classId = String(body.class_id || "");
+  const { data: schoolClass, error } = await admin.from("classes").select("id, school_id, name, stream, stream_name")
+    .eq("id", classId).eq("school_id", actor.school_id).eq("is_active", true).maybeSingle();
+  if (error) throw error;
+  if (!schoolClass) throw new Error("Class not found in your school.");
+  const recipients = await resolveAudience(admin, actor, actor.school_id, "class_parents", classId, []);
+  const title = "Results Available";
+  const term = cleanText(body.term, 100);
+  const assessment = cleanText(body.assessment, 100);
+  const stream = [schoolClass.name, schoolClass.stream_name || schoolClass.stream].filter(Boolean).join(" ");
+  const message = cleanText(body.message, MAX_MESSAGE_LENGTH) || `Results for ${stream}${term ? ` — ${term}` : ""}${assessment ? ` (${assessment})` : ""} are now available. Check your child's report card.`;
+  return await insertNotifications(admin, actor, { id: actor.school_id }, "class_parents", classId, recipients, title, message, "results_published", "/parent/report-card");
+}
+
+async function handleMarksReminder(admin: any, actor: Profile, body: any) {
+  if (actor.role !== "teacher" || !actor.school_id) throw new Error("Only the class teacher can request this reminder.");
+  const classId = String(body.class_id || "");
+  const subjectId = String(body.subject_id || "");
+  const recipientId = String(body.recipient_id || "");
+  const term = cleanText(body.term_name, 100) || "the selected term";
+  const [{ data: teacher, error: teacherError }, { data: schoolClass, error: classError }] = await Promise.all([
+    admin.from("teachers").select("profile_id, school_id, is_class_teacher, assigned_class_id, is_active").eq("profile_id", actor.id).eq("school_id", actor.school_id).maybeSingle(),
+    admin.from("classes").select("id, school_id, class_teacher_id, name, stream, stream_name").eq("id", classId).eq("school_id", actor.school_id).eq("is_active", true).maybeSingle(),
+  ]);
+  if (teacherError || classError) throw new Error("Unable to verify class-teacher assignment.");
+  if (!teacher || teacher.is_active === false || !schoolClass ||
+    !(teacher.assigned_class_id === classId || (teacher.is_class_teacher && schoolClass.class_teacher_id === actor.id))) {
+    throw new Error("You are not the active class teacher for this class.");
+  }
+  const { data: target, error: targetError } = await admin.from("profiles").select("id, role")
+    .eq("id", recipientId).eq("school_id", actor.school_id).eq("is_active", true).eq("role", "teacher").maybeSingle();
+  if (targetError) throw targetError;
+  if (!target) throw new Error("The reminder recipient is not an active teacher in this school.");
+  const { data: assignment, error: assignmentError } = await admin.from("teacher_subject_assignments")
+    .select("id, teachers!inner(profile_id)").eq("school_id", actor.school_id).eq("class_id", classId)
+    .eq("subject_id", subjectId).eq("is_active", true).eq("teachers.profile_id", recipientId).maybeSingle();
+  if (assignmentError) throw assignmentError;
+  if (!assignment) throw new Error("The selected teacher is not assigned to this subject and class.");
+  const { data: subject, error: subjectError } = await admin.from("subjects").select("name").eq("id", subjectId).maybeSingle();
+  if (subjectError) throw subjectError;
+  const className = [schoolClass.name, schoolClass.stream_name || schoolClass.stream].filter(Boolean).join(" ");
+  const subjectName = cleanText(subject?.name || body.subject_name, 100) || "the assigned subject";
+  const message = `Reminder: learners in ${className} still need ${subjectName} marks for ${term}. Please complete the marks entry.`;
+  return await insertNotifications(admin, actor, { id: actor.school_id }, "class_teacher_reminder", classId, [{ id: target.id, role: target.role }], "Marks entry reminder", message, "marks_reminder", "/teacher/results/assigned");
+}
+
+Deno.serve(async (req: Request) => {
+  const headers = corsHeaders(req.headers.get("origin"));
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers });
+  if (req.method !== "POST") return json({ error: "Method not allowed." }, 405, headers);
+  const authorization = req.headers.get("authorization") || "";
+  if (!/^Bearer\s+\S+/i.test(authorization)) return json({ error: "Authentication required." }, 401, headers);
+  try {
+    const url = Deno.env.get("SUPABASE_URL") || "";
+    const anon = Deno.env.get("SUPABASE_ANON_KEY") || "";
+    const service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+    if (!url || !anon || !service) return json({ error: "Notification service is not configured." }, 500, headers);
+    const token = authorization.replace(/^Bearer\s+/i, "");
+    const userClient = createClient(url, anon, { global: { headers: { Authorization: authorization } }, auth: { persistSession: false, autoRefreshToken: false } });
+    const admin = createClient(url, service, { auth: { persistSession: false, autoRefreshToken: false } });
+    const { data: authData, error: authError } = await userClient.auth.getUser(token);
+    if (authError || !authData.user) return json({ error: "Your session is invalid or expired." }, 401, headers);
+    const actor = await getActor(admin, authData.user.id);
+    if (!actor) return json({ error: "Active account required." }, 403, headers);
+    const body = await req.json().catch(() => ({}));
+    const action = String(body.action || "");
+
+    if (action === "options") return json({ ok: true, ...(await getOptions(admin, userClient, actor)) }, 200, headers);
+
+    if (action === "subscribe") {
+      const subscription = body.subscription;
+      const endpoint = subscription?.endpoint;
+      const p256dh = subscription?.keys?.p256dh;
+      const auth = subscription?.keys?.auth;
+      if (!endpointAllowed(endpoint) || typeof p256dh !== "string" || typeof auth !== "string" || p256dh.length > 256 || auth.length > 256) {
+        return json({ error: "The push subscription is invalid." }, 400, headers);
+      }
+      const { error } = await admin.from("targeted_push_subscriptions").upsert({
+        user_id: actor.id, endpoint, p256dh, auth, subscription, updated_at: new Date().toISOString(),
+      }, { onConflict: "endpoint" });
+      if (error) throw error;
+      return json({ ok: true, subscription_saved: true }, 200, headers);
+    }
+
+    if (action === "unsubscribe") {
+      const endpoint = body.endpoint;
+      if (!endpointAllowed(endpoint)) return json({ error: "The push endpoint is invalid." }, 400, headers);
+      const { error } = await admin.from("targeted_push_subscriptions").delete().eq("user_id", actor.id).eq("endpoint", endpoint);
+      if (error) throw error;
+      return json({ ok: true }, 200, headers);
+    }
+
+    if (action === "send_targeted") {
+      if (actor.role !== "school_admin" && actor.role !== "reseller_super_admin") throw new Error("Only School Admins and Reseller Admins can send targeted notifications.");
+      const schoolId = String(body.school_id || "");
+      const school = await schoolScope(admin, userClient, actor, schoolId);
+      const audience = String(body.audience || "");
+      const classId = body.class_id ? String(body.class_id) : null;
+      const recipients = await resolveAudience(admin, actor, schoolId, audience, classId, body.user_ids);
+      const title = cleanText(body.title, 120) || `Message from ${cleanText(school.name, 80) || "your school"}`;
+      const message = cleanText(body.message, MAX_MESSAGE_LENGTH);
+      if (!message) throw new Error("Enter a message.");
+      if (!recipients.length) throw new Error("No active accounts match this audience.");
+      const result = await insertNotifications(admin, actor, school, audience, classId, recipients, title, message);
+      return json({ ok: true, ...result }, 200, headers);
+    }
+
+    if (action === "results_published") {
+      const result = await handleSystemNotice(admin, actor, body);
+      return json({ ok: true, ...result }, 200, headers);
+    }
+
+    if (action === "marks_reminder") {
+      const result = await handleMarksReminder(admin, actor, body);
+      return json({ ok: true, ...result }, 200, headers);
+    }
+
+    return json({ error: "Unsupported notification action." }, 400, headers);
+  } catch (error: any) {
+    const message = cleanText(error?.message, 240) || "Notification request failed.";
+    const status = /only |outside your|own school|not available|not the active|not assigned|choose a|select one|selected staff|selected class|no active accounts|enter a message|recipient safety limit|invalid staff/i.test(message) ? 403 : 400;
+    return json({ error: message }, status, headers);
+  }
+});

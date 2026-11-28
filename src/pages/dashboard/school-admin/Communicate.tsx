@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import { sendBulkSMS, formatSmsDeliverySummary, summarizeSmsAttempts, type SmsDeliverySummary } from '@/lib/sms';
 import { formatClassStream } from '@/lib/class-label';
+import TargetedNotificationComposer from '@/components/notifications/TargetedNotificationComposer';
 
 type RecipientType = 'class' | 'teachers' | 'parents';
 type Teacher = { id: string; first_name: string; last_name: string; phone?: string | null };
@@ -157,6 +158,7 @@ export default function Communicate() {
   const parentSelectionTitle = recipientType === 'class' ? 'Select parents in this class' : 'Select parents';
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
+      <div><TargetedNotificationComposer mode="school-admin" /></div>
       <div><h1 className="text-2xl font-bold text-[#111111]">Communicate</h1><p className="text-sm text-[#666666]">Select one, many, or all teachers and parents before sending an SMS.</p></div>
 
       {smsBalance !== null && <div className={`rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${smsBalance > 0 ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'}`}>

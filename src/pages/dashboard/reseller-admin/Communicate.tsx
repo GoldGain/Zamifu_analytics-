@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabaseUntyped } from '@/lib/supabase/client';
 import { sendBulkSMS, formatSmsDeliverySummary, summarizeSmsAttempts, type SmsDeliverySummary } from '@/lib/sms';
+import TargetedNotificationComposer from '@/components/notifications/TargetedNotificationComposer';
 
 type Recipient = { id: string; school_id: string; name: string; role: 'School Admin' | 'Teacher' | 'DOS'; phone: string | null };
 

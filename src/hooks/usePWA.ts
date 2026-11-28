@@ -110,16 +110,9 @@ export const VAPID_PUBLIC_KEY = 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzk
 
 export async function subscribeToPush(
   userId: string,
-  supabaseClient: {
-    from: (table: 'push_subscriptions') => {
-      upsert: (
-        values: { user_id: string; subscription: object },
-        options: { onConflict: 'user_id' },
-      ) => PromiseLike<{ error: unknown | null }>;
-    };
-  },
+  supabaseClient: any,
 ): Promise<boolean> {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+  if (!userId || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
     console.warn('Push notifications not supported');
     return false;
   }
@@ -128,19 +121,36 @@ export async function subscribeToPush(
     const permission = await Notification.requestPermission();
     if (permission !== 'granted') return false;
 
-    const subscription = await registration.pushManager.subscribe({
+    const existing = await registration.pushManager.getSubscription();
+    const subscription = existing || await registration.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
     });
-
-    // Save subscription to Supabase
-    await supabaseClient
-      .from('push_subscriptions')
-      .upsert({ user_id: userId, subscription: subscription.toJSON() }, { onConflict: 'user_id' });
+    const { data, error } = await supabaseClient.functions.invoke('notification-center', {
+      body: { action: 'subscribe', subscription: subscription.toJSON() },
+    });
+    if (error || !data?.subscription_saved) throw error || new Error('Subscription could not be saved');
 
     return true;
   } catch (err) {
     console.error('Push subscription failed:', err);
+    return false;
+  }
+}
+
+export async function unsubscribeFromPush(userId: string, supabaseClient: any): Promise<boolean> {
+  if (!userId || !('serviceWorker' in navigator)) return false;
+  try {
+    const registration = await navigator.serviceWorker.ready;
+    const subscription = await registration.pushManager.getSubscription();
+    if (!subscription) return true;
+    const { error } = await supabaseClient.functions.invoke('notification-center', {
+      body: { action: 'unsubscribe', endpoint: subscription.endpoint },
+    });
+    if (error) throw error;
+    return await subscription.unsubscribe();
+  } catch (err) {
+    console.error('Push unsubscribe failed:', err);
     return false;
   }
 }

@@ -5,6 +5,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/lib/supabase/client';
 import { SUPPORT_WHATSAPP_URL } from '@/lib/support';
 import PWAInstallButton from '@/components/PWAInstallButton';
+import NotificationBell from '@/components/notifications/NotificationBell';
 import PhotoZoomModal from '@/components/PhotoZoomModal';
 import ImpersonationBanner from '@/components/ImpersonationBanner';
 import {
@@ -482,6 +483,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </div>
             <div className="flex min-w-0 items-center gap-2 sm:gap-3">
               <PWAInstallButton variant="icon" />
+              {['school_admin','teacher','bursar','store_keeper','librarian','student','parent'].includes(user?.role || '') && <NotificationBell />}
               <Link to="/" className="text-sm text-[#666666] hover:text-[#111111] flex items-center gap-1">
                 <Home className="w-4 h-4" />
                 <span className="hidden sm:inline">Home</span>

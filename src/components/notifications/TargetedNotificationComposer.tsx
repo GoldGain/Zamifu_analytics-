@@ -1,0 +1,214 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Bell, LoaderCircle, Send, Users } from 'lucide-react';
+import { toast } from 'sonner';
+import { useAuth } from '@/contexts/AuthContext';
+import { supabaseUntyped } from '@/lib/supabase/client';
+
+type Mode = 'school-admin' | 'reseller';
+type Audience = 'all_staff' | 'specific_staff' | 'specific_individuals' | 'class_parents' | 'all_parents' | 'class_students' | 'all_students' | 'admins_only' | 'teachers_only' | 'bursars_only' | 'parents_only' | 'students_only';
+type School = { id: string; name: string };
+type SchoolClass = { id: string; name: string; stream?: string | null; stream_name?: string | null };
+type StaffMember = { id: string; name: string; role: string };
+
+const ADMIN_GROUPS: Array<{ id: Audience; label: string }> = [
+  { id: 'all_staff', label: 'All Staff' },
+  { id: 'specific_staff', label: 'Specific Staff' },
+  { id: 'specific_individuals', label: 'Specific Individuals' },
+  { id: 'class_parents', label: 'Parents for a Specific Class' },
+  { id: 'all_parents', label: 'All Parents' },
+  { id: 'class_students', label: 'Students for a Specific Class' },
+  { id: 'all_students', label: 'All Students' },
+];
+const RESELLER_GROUPS: Array<{ id: Audience; label: string }> = [
+  { id: 'all_staff', label: 'All Staff' },
+  { id: 'admins_only', label: 'Admins Only' },
+  { id: 'teachers_only', label: 'Teachers Only' },
+  { id: 'bursars_only', label: 'Bursars Only' },
+  { id: 'parents_only', label: 'Parents Only' },
+  { id: 'students_only', label: 'Students Only' },
+];
+
+async function requestError(error: any) {
+  if (error?.context instanceof Response) {
+    try {
+      const body = await error.context.clone().json();
+      if (body?.error) return String(body.error);
+    } catch { /* retain the library message */ }
+  }
+  return error?.message || 'The notification could not be sent.';
+}
+
+export default function TargetedNotificationComposer({ mode }: { mode: Mode }) {
+  const { user } = useAuth();
+  const [schools, setSchools] = useState<School[]>([]);
+  const [classes, setClasses] = useState<SchoolClass[]>([]);
+  const [staff, setStaff] = useState<StaffMember[]>([]);
+  const [individuals, setIndividuals] = useState<StaffMember[]>([]);
+  const [schoolId, setSchoolId] = useState('');
+  const [audience, setAudience] = useState<Audience>('all_staff');
+  const [classId, setClassId] = useState('');
+  const [selectedStaffIds, setSelectedStaffIds] = useState<string[]>([]);
+  const [staffFilter, setStaffFilter] = useState('');
+  const [individualIds, setIndividualIds] = useState<string[]>([]);
+  const [title, setTitle] = useState('');
+  const [message, setMessage] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [sending, setSending] = useState(false);
+  const [lastResult, setLastResult] = useState<{ count: number; pushSent: number; pushFailed: number } | null>(null);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    let active = true;
+    void (async () => {
+      setLoading(true);
+      const { data, error } = await supabaseUntyped.functions.invoke('notification-center', { body: { action: 'options' } });
+      if (!active) return;
+      if (error || data?.error) {
+        toast.error(await requestError(error) || data?.error || 'Unable to load message audiences.');
+      } else {
+        const nextSchools = (data?.schools || []) as School[];
+        setSchools(nextSchools);
+        setClasses((data?.classes || []) as SchoolClass[]);
+        setStaff((data?.staff || []) as StaffMember[]);
+        setIndividuals((data?.individuals || []) as StaffMember[]);
+        if (mode === 'school-admin' && user.schoolId) setSchoolId(user.schoolId);
+        else if (nextSchools.length === 1) setSchoolId(nextSchools[0].id);
+      }
+      setLoading(false);
+    })();
+    return () => { active = false; };
+  }, [mode, user?.id, user?.schoolId]);
+
+  const groups = mode === 'reseller' ? RESELLER_GROUPS : ADMIN_GROUPS;
+  const needsClass = audience === 'class_parents' || audience === 'class_students';
+  const visibleStaff = useMemo(() => {
+    const query = staffFilter.trim().toLowerCase();
+    return staff.filter((person) => !query || `${person.name} ${person.role}`.toLowerCase().includes(query));
+  }, [staff, staffFilter]);
+  const selectedStaffCount = selectedStaffIds.filter((id) => staff.some((person) => person.id === id)).length;
+  const selectedIndividualCount = individualIds.length;
+
+  const resetAudienceFields = (next: Audience) => {
+    setAudience(next);
+    setClassId('');
+    setSelectedStaffIds([]);
+    setIndividualIds([]);
+    setStaffFilter('');
+    setLastResult(null);
+  };
+
+  const send = async () => {
+    if (mode === 'reseller' && !schoolId) { toast.error('Choose a school.'); return; }
+    if (needsClass && !classId) { toast.error('Choose a class.'); return; }
+    if (audience === 'specific_staff' && selectedStaffCount === 0) { toast.error('Select at least one staff member.'); return; }
+    if (audience === 'specific_individuals' && selectedIndividualCount === 0) { toast.error('Select at least one individual.'); return; }
+    if (!message.trim()) { toast.error('Enter a message.'); return; }
+    setSending(true);
+    try {
+      const { data, error } = await supabaseUntyped.functions.invoke('notification-center', {
+        body: {
+          action: 'send_targeted',
+          school_id: mode === 'school-admin' ? user?.schoolId : schoolId,
+          audience,
+          class_id: needsClass ? classId : null,
+          user_ids: audience === 'specific_staff' ? selectedStaffIds : audience === 'specific_individuals' ? individualIds : undefined,
+          title: title.trim() || undefined,
+          message: message.trim(),
+        },
+      });
+      if (error) throw new Error(await requestError(error));
+      if (data?.error) throw new Error(String(data.error));
+      const result = {
+        count: Number(data?.notifications_created || 0),
+        pushSent: Number(data?.push?.sent || 0),
+        pushFailed: Number(data?.push?.failed || 0),
+      };
+      setLastResult(result);
+      setMessage('');
+      setTitle('');
+      toast.success(`Notification saved for ${result.count} recipient${result.count === 1 ? '' : 's'}.`);
+    } catch (error: any) {
+      toast.error(error?.message || 'The notification could not be sent.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const selectedSchoolName = schools.find((school) => school.id === schoolId)?.name || 'selected school';
+
+  return (
+    <section className="space-y-5 rounded-2xl border border-blue-100 bg-white p-5 shadow-sm">
+      <div className="flex items-start gap-3">
+        <span className="rounded-xl bg-blue-50 p-2 text-blue-700"><Bell className="h-5 w-5" /></span>
+        <div><h2 className="text-lg font-bold text-slate-900">Portal notifications</h2><p className="mt-1 text-sm text-slate-500">Create an in-app message and send Web Push to recipients who enabled it.</p></div>
+      </div>
+
+      {loading ? <div className="flex items-center gap-2 py-5 text-sm text-slate-500"><LoaderCircle size={16} className="animate-spin" /> Loading authorized audiences…</div> : (
+        <>
+          <div className="grid gap-4 md:grid-cols-2">
+            {mode === 'reseller' && (
+              <label className="block text-sm font-semibold text-slate-700">School
+                <select value={schoolId} onChange={(event) => { setSchoolId(event.target.value); setLastResult(null); }} className="mt-2 w-full rounded-xl border border-slate-200 px-3 py-2.5 font-normal">
+                  <option value="">Choose a school…</option>
+                  {schools.map((school) => <option key={school.id} value={school.id}>{school.name}</option>)}
+                </select>
+              </label>
+            )}
+            {mode === 'school-admin' && <div className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-600">Sending within <strong className="text-slate-800">{schools[0]?.name || 'your school'}</strong></div>}
+            <label className="block text-sm font-semibold text-slate-700">Target role / group
+              <select value={audience} onChange={(event) => resetAudienceFields(event.target.value as Audience)} className="mt-2 w-full rounded-xl border border-slate-200 px-3 py-2.5 font-normal">
+                {groups.map((group) => <option key={group.id} value={group.id}>{group.label}</option>)}
+              </select>
+            </label>
+          </div>
+
+          {needsClass && <label className="block text-sm font-semibold text-slate-700">Class
+            <select value={classId} onChange={(event) => setClassId(event.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 px-3 py-2.5 font-normal">
+              <option value="">Choose a class…</option>
+              {classes.map((schoolClass) => <option key={schoolClass.id} value={schoolClass.id}>{schoolClass.name}{schoolClass.stream_name || schoolClass.stream ? ` · ${schoolClass.stream_name || schoolClass.stream}` : ''}</option>)}
+            </select>
+          </label>}
+
+          {audience === 'specific_individuals' && mode === 'school-admin' && (
+            <div className="max-h-56 overflow-y-auto rounded-xl border border-slate-200">{individuals.map((person) => <label key={person.id} className="flex items-center gap-3 border-b border-slate-100 px-3 py-2.5 text-sm"><input type="checkbox" checked={individualIds.includes(person.id)} onChange={() => setIndividualIds((ids) => ids.includes(person.id) ? ids.filter((id) => id !== person.id) : [...ids, person.id])} /><span className="flex-1">{person.name}</span><span className="text-xs capitalize text-slate-500">{person.role.replaceAll('_', ' ')}</span></label>)}</div>
+          )}
+
+          {audience === 'specific_staff' && mode === 'school-admin' && (
+            <div className="overflow-hidden rounded-xl border border-slate-200">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-3 py-2.5">
+                <span className="inline-flex items-center gap-2 text-sm font-semibold text-slate-700"><Users size={16} /> Select staff members</span>
+                <span className="text-xs text-slate-500">{selectedStaffCount} selected</span>
+              </div>
+              <input value={staffFilter} onChange={(event) => setStaffFilter(event.target.value)} placeholder="Filter staff by name or role" className="w-full border-b border-slate-100 px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-inset focus:ring-blue-500" />
+              <div className="max-h-48 overflow-y-auto">
+                {visibleStaff.length ? visibleStaff.map((person) => (
+                  <label key={person.id} className="flex cursor-pointer items-center gap-3 border-b border-slate-50 px-3 py-2.5 last:border-0 hover:bg-slate-50">
+                    <input type="checkbox" checked={selectedStaffIds.includes(person.id)} onChange={() => setSelectedStaffIds((current) => current.includes(person.id) ? current.filter((id) => id !== person.id) : [...current, person.id])} />
+                    <span className="flex-1 text-sm text-slate-800">{person.name}</span><span className="text-xs capitalize text-slate-500">{person.role.replaceAll('_', ' ')}</span>
+                  </label>
+                )) : <p className="px-3 py-5 text-sm text-slate-500">No active staff found.</p>}
+              </div>
+            </div>
+          )}
+
+          <div className="grid gap-4 md:grid-cols-2">
+            <label className="block text-sm font-semibold text-slate-700">Title <span className="font-normal text-slate-400">(optional)</span>
+              <input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={120} placeholder={`Message from ${mode === 'reseller' ? 'Zamifu' : 'your school'}`} className="mt-2 w-full rounded-xl border border-slate-200 px-3 py-2.5 font-normal" />
+            </label>
+            <div className="flex items-end text-xs text-slate-500">Audience: <strong className="ml-1 text-slate-700">{groups.find((group) => group.id === audience)?.label}</strong>{mode === 'reseller' && schoolId && <span className="ml-1">· {selectedSchoolName}</span>}</div>
+          </div>
+          <label className="block text-sm font-semibold text-slate-700">Message
+            <textarea value={message} onChange={(event) => setMessage(event.target.value)} maxLength={1800} rows={4} placeholder="Write the message recipients should see…" className="mt-2 w-full rounded-xl border border-slate-200 px-3 py-2.5 font-normal" />
+          </label>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <span className="text-xs text-slate-500">{message.length}/1800 characters · {audience === 'specific_staff' ? `${selectedStaffCount} selected` : needsClass ? (classes.find((item) => item.id === classId)?.name || 'Select a class') : 'Active accounts in this group'}</span>
+            <button type="button" onClick={() => void send()} disabled={sending || (mode === 'reseller' && !schoolId) || (needsClass && !classId) || (audience === 'specific_staff' && !selectedStaffCount) || (audience === 'specific_individuals' && !selectedIndividualCount)} className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60">
+              {sending ? <LoaderCircle size={16} className="animate-spin" /> : <Send size={16} />} Send portal notification
+            </button>
+          </div>
+          {lastResult && <div className="rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"><strong>Notification saved for {lastResult.count} recipients.</strong> {lastResult.pushSent} Web Push device{lastResult.pushSent === 1 ? '' : 's'} reached{lastResult.pushFailed ? ` · ${lastResult.pushFailed} device${lastResult.pushFailed === 1 ? '' : 's'} could not be reached` : ''}. Recipients who are offline will still see the message in their inbox.</div>}
+        </>
+      )}
+    </section>
+  );
+}

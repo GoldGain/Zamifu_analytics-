@@ -935,33 +935,16 @@ export default function SchoolAdminResults({ scope = 'school' }: { scope?: Resul
       const classData = classes.find((schoolClass) => schoolClass.id === selectedClass);
       const examData = exams.find((exam) => exam.id === selectedExam);
       const assessmentLabel = examData ? ` (${examData.name})` : '';
-      const notifTitle = 'Results Available';
       const notifMessage = `Results for ${streamLabel(classData)} - ${termData?.name} ${termData?.academic_year}${assessmentLabel} are now available. Check your child's report card.`;
-      const notifications = parentIds.map((userId) => ({
-        user_id: userId,
-        school_id: user?.schoolId,
-        title: notifTitle,
-        message: notifMessage,
-        type: 'results_published',
-        is_read: false,
-        action_url: '/parent/report-card',
-        created_at: new Date().toISOString(),
-      }));
-      if (notifications.length > 0) {
-        const { error: notificationError } = await supabaseUntyped.from('notifications').insert(notifications);
-        if (notificationError) console.warn('Parent notification insert warning:', notificationError);
-      }
       try {
-        const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://naihzzlszvrkxrxogsuz.supabase.co';
-        const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
-        if (parentIds.length > 0) {
-          await fetch(`${supabaseUrl}/functions/v1/send-push-notification`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', apikey: supabaseAnonKey },
-            body: JSON.stringify({ userIds: parentIds, title: notifTitle, message: notifMessage }),
-          });
-        }
-      } catch (pushError) { console.warn('Parent push notification warning:', pushError); }
+        const { data: notificationResult, error: notificationError } = await supabaseUntyped.functions.invoke('notification-center', {
+          body: { action: 'results_published', class_id: selectedClass, term: `${termData?.name || ''} ${termData?.academic_year || ''}`.trim(), assessment: examData?.name || '', message: notifMessage },
+        });
+        if (notificationError) throw notificationError;
+        if (notificationResult?.error) throw new Error(notificationResult.error);
+      } catch (notificationError) {
+        console.warn('Results notification warning:', notificationError);
+      }
 
       let smsSentCount = 0;
       let smsBalanceRemaining: number | null = null;

@@ -18,3 +18,26 @@ Reuse `src/pages/dashboard/school-admin/Results.tsx`'s existing `buildStudentSum
 
 ## Design decisions
 Reuse the existing Zamifu school-admin dashboard style and Library page rather than introducing a new visual system. The librarian receives a small Library-only navigation, while the school admin retains the Library route and gains a separate Librarians account-management entry. Credentials are randomly generated for each new librarian rather than reusing the bursar's static default password.
+
+# Targeted notifications and internal messaging plan (2026-11-28)
+
+## Scope and required behavior
+- Add the inbox bell to every signed-in portal except `reseller_super_admin` (including school admins, teachers/DOS, bursars, store keepers, students and parents). The dropdown shows both read and unread records and an unread badge.
+- Add role-aware message composers without replacing the existing SMS composers. Resellers select an authorized school and target All Staff, Admins Only, Teachers Only, Bursars Only, Parents Only or Students Only. School admins target All Staff, selected staff, parents of a class/all parents, or students of a class/all students. Only the two authorized administrator roles can use these targeted composers; all other roles have a receive-only inbox in this workflow.
+- Create one notification row per recipient. Student and parent audiences are resolved on the server from active profiles, school membership, active learners, class membership and current parent/student links; never trust a browser-supplied recipient list.
+- Keep existing results-published, class-teacher reminder and trial-expiry notices working. Tighten notification reads and read-state updates to the recipient; clients cannot create/delete/retarget rows through PostgREST. Route existing client-generated notices through a server-authenticated, narrowly validated action.
+- Preserve the current service-worker display/click behavior and SMS functionality. Add a per-device push subscription lifecycle and send only to the exact recipients of the committed notification rows. Push failure does not lose the in-app notification; malformed/dead endpoints are rejected or cleaned up.
+- Deploy schema and Edge Functions to the active Supabase project, commit the frontend to the existing GitHub `main`, and wait for the linked Vercel production deployment to become READY. Exercise Reseller-to-Teachers with recipient and exclusion checks, School-Admin-to-specific-parent with strict class scoping, and absence of a bell in the Reseller portal. Do not send tests to real recipients. A physical mobile push screenshot depends on an opted-in mobile device.
+
+## Implementation approach
+Keep the existing Zamifu dashboard visual style and retain both SMS composer pages. Add a shared `NotificationBell` to `DashboardLayout`, using `notifications.user_id = auth.uid()` under row-level security for the inbox, and a reusable targeted composer embedded on both communication pages. Add a single JWT-authenticated Supabase Edge Function that returns scope-limited composer options, resolves recipients from authoritative tables, inserts one row per recipient with sender/audience/class metadata, and emits encrypted Web Push to subscriptions for those row recipients only. Narrow the legacy push endpoint so caller-provided `userIds` cannot trigger arbitrary pushes. Add an idempotent SQL migration for notification metadata, multi-device subscription fields/indexes, and recipient-only notification SELECT/UPDATE grants and policies. Keep service-role trial-expiry inserts intact. Change the existing class-teacher reminder and results-published client calls to authenticated, role/school/class-validated server actions. Use the existing reseller visibility RPC as the reseller's authoritative school allowlist.
+
+## Existing project structure and responsibilities
+- `src/components/layout/DashboardLayout.tsx`: shared portal shell; render the inbox bell for signed-in roles except reseller admin.
+- `src/pages/dashboard/school-admin/Communicate.tsx` and `src/pages/dashboard/reseller-admin/Communicate.tsx`: retain existing SMS behavior and add the proper in-app audience composer.
+- New `src/components/notifications/NotificationBell.tsx` and `TargetedNotificationComposer.tsx`: recipient-only read/unread inbox, push opt-in, and two sender modes.
+- `src/hooks/usePWA.ts`, `public/sw.js`: preserve service-worker registration, push display and notification click; route subscription writes through the authenticated server function.
+- `supabase/functions/notification-center/index.ts`: validated role-aware audience resolution, server-side fan-out, exact-recipient push send and system-notice compatibility actions.
+- `supabase/functions/send-push-notification/index.ts`: remove insecure unauthenticated caller-selected push delivery.
+- `supabase/migrations`: metadata columns, subscription endpoint fields/indexes and notification RLS/grants.
+- `src/pages/dashboard/school-admin/Results.tsx`, `src/pages/dashboard/class-teacher/Dashboard.tsx`, `supabase/functions/process-trial-expiry-notifications/index.ts`: preserve existing notification events through the revised path/service-role writer.

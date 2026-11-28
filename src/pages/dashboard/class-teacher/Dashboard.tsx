@@ -276,15 +276,11 @@ export default function ClassTeacherDashboard() {
       });
       if (error) throw error;
 
-      await supabaseUntyped.from('notifications').insert({
-        user_id: subject.teacher_profile_id,
-        school_id: user.schoolId,
-        title: 'Marks entry reminder',
-        message: body,
-        type: 'marks_reminder',
-        is_read: false,
-        action_url: '/teacher/results/assigned',
+      const { data: notificationResult, error: notificationError } = await supabaseUntyped.functions.invoke('notification-center', {
+        body: { action: 'marks_reminder', class_id: assignedClass.id, subject_id: subject.id, recipient_id: subject.teacher_profile_id, term_name: selectedTermName },
       });
+      if (notificationError) throw notificationError;
+      if (notificationResult?.error) throw new Error(notificationResult.error);
       toast.success(`Reminder sent to ${subject.teacher_name}.`);
     } catch (err: any) {
       toast.error(err.message || 'Could not send the reminder.');
