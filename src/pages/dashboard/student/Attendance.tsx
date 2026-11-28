@@ -47,7 +47,7 @@ export default function StudentAttendance() {
 
   return (
     <div className="space-y-6">
-      <div><h1 className="text-2xl font-bold text-[#111111]">My Attendance</h1><p className="text-sm text-[#666666]">Recent attendance records</p></div>
+      <div><h1 className="text-2xl font-bold text-[#111111]">Student Attendance</h1><p className="text-sm text-[#666666]">Recent attendance records</p></div>
       
       <div className="bg-white rounded-2xl p-6 shadow-[4px_4px_0px_0px_rgba(0,0,0,0.08)]">
         <div className="text-center mb-4">

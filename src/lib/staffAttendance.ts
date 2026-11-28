@@ -9,6 +9,8 @@
 export const STAFF_ATTENDANCE_ROLES = ['teacher', 'school_admin', 'bursar', 'store_keeper'] as const;
 export type StaffAttendanceRole = (typeof STAFF_ATTENDANCE_ROLES)[number];
 
+export type AttendanceSecurityMode = 'face' | 'signature' | 'both';
+
 export const STAFF_ROLE_LABELS: Record<string, string> = {
   teacher: 'Teacher',
   school_admin: 'School Admin',
@@ -50,6 +52,7 @@ export interface SchoolAttendanceSettings {
   grace_period: number;
   attendance_timezone: string;
   attendance_working_days: number[];
+  attendance_security_mode: AttendanceSecurityMode;
   staff_attendance_enabled: boolean;
   staff_attendance_enabled_at?: string | null;
 }
@@ -90,7 +93,7 @@ export interface StaffMember {
 }
 
 export const SCHOOL_ATTENDANCE_SELECT =
-  'id, name, logo_url, address, latitude, longitude, attendance_radius, check_in_start, check_in_end, check_out_start, check_out_end, grace_period, attendance_timezone, attendance_working_days, staff_attendance_enabled, staff_attendance_enabled_at';
+  'id, name, logo_url, address, latitude, longitude, attendance_radius, check_in_start, check_in_end, check_out_start, check_out_end, grace_period, attendance_timezone, attendance_working_days, attendance_security_mode, staff_attendance_enabled, staff_attendance_enabled_at';
 
 /** Great-circle distance in metres using the Haversine formula. */
 export function haversineDistanceMeters(

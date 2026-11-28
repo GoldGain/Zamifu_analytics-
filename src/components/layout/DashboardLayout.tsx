@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router';
 import ExamGeneratorRedirectModal from '@/components/ExamGeneratorRedirectModal';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/lib/supabase/client';
+import { SUPPORT_WHATSAPP_URL } from '@/lib/support';
 import PWAInstallButton from '@/components/PWAInstallButton';
 import PhotoZoomModal from '@/components/PhotoZoomModal';
 import ImpersonationBanner from '@/components/ImpersonationBanner';
@@ -35,7 +36,6 @@ import {
   Download,
   Palette,
   Sparkles,
-  Share2,
   DollarSign,
   Building2,
   Calendar,
@@ -104,7 +104,7 @@ const navConfig: Record<string, NavItem[]> = {
     nav('Learners', 'Learners', <Users className="w-5 h-5" />, '/school-admin/students'),
     nav('Learners', 'Class List', <FileSpreadsheet className="w-5 h-5" />, '/school-admin/class-list'),
     nav('Learners', 'Bulk Student Upload', <FileSpreadsheet className="w-5 h-5" />, '/school-admin/students/bulk-import'),
-    nav('Learners', 'Attendance', <ClipboardList className="w-5 h-5" />, '/school-admin/attendance'),
+    nav('Learners', 'Student Attendance', <ClipboardList className="w-5 h-5" />, '/school-admin/attendance'),
     nav('Learners', 'Promote Grade', <GraduationCap className="w-5 h-5" />, '/school-admin/promote-class'),
     nav('Learners', 'Promote Next Term', <GraduationCap className="w-5 h-5" />, '/school-admin/promote-next-term'),
     nav('Learners', 'Graduated Students', <GraduationCap className="w-5 h-5" />, '/school-admin/graduated-students'),
@@ -147,7 +147,7 @@ const navConfig: Record<string, NavItem[]> = {
     nav('Library & Inventory', 'Library', <BookOpen className="w-5 h-5" />, '/school-admin/library'),
     nav('Library & Inventory', 'Inventory', <Package className="w-5 h-5" />, '/school-admin/inventory'),
 
-    nav('Settings', 'Staff Attendance Setup', <MapPin className="w-5 h-5" />, '/school-admin/settings/staff-attendance'),
+    nav('Settings', 'Staff Attendance', <MapPin className="w-5 h-5" />, '/school-admin/settings/staff-attendance'),
 
     nav('Account', 'My Profile', <User className="w-5 h-5" />, '/school-admin/profile'),
     nav('Account', 'Refer & Earn', <Gift className="w-5 h-5" />, '/school-admin/refer-and-earn'),
@@ -156,21 +156,23 @@ const navConfig: Record<string, NavItem[]> = {
   ],
   'store-keeper': [
     { label: 'Dashboard', icon: <LayoutDashboard className="w-5 h-5" />, path: '/store-keeper' },
-    { label: 'My Attendance', icon: <Clock className="w-5 h-5" />, path: '/staff/attendance' },
+    { label: 'Staff Attendance', icon: <Clock className="w-5 h-5" />, path: '/staff/attendance' },
     { label: 'Inventory', icon: <Package className="w-5 h-5" />, path: '/store-keeper/inventory' },
+    { label: 'My Profile', icon: <User className="w-5 h-5" />, path: '/staff/profile' },
   ],
   'bursar': [
     { label: 'Dashboard', icon: <LayoutDashboard className="w-5 h-5" />, path: '/bursar' },
-    { label: 'My Attendance', icon: <Clock className="w-5 h-5" />, path: '/staff/attendance' },
+    { label: 'Staff Attendance', icon: <Clock className="w-5 h-5" />, path: '/staff/attendance' },
     { label: 'Fee Management', icon: <CreditCard className="w-5 h-5" />, path: '/bursar/fees' },
     { label: 'Refer & Earn', icon: <Gift className="w-5 h-5" />, path: '/bursar/refer-and-earn' },
+    { label: 'My Profile', icon: <User className="w-5 h-5" />, path: '/staff/profile' },
   ],
   'librarian': [
     { label: 'Library', icon: <Library className="w-5 h-5" />, path: '/librarian/library' },
   ],
   'teacher': [
     { label: 'Dashboard', icon: <LayoutDashboard className="w-5 h-5" />, path: '/teacher' },
-    { label: 'My Attendance', icon: <Clock className="w-5 h-5" />, path: '/staff/attendance' },
+    { label: 'Staff Attendance', icon: <Clock className="w-5 h-5" />, path: '/staff/attendance' },
     { label: 'Class Teacher Workspace', icon: <Users className="w-5 h-5" />, path: '/teacher/class-dashboard' },
     { label: 'DoS Dashboard', icon: <GraduationCap className="w-5 h-5" />, path: '/dean-of-studies' },
     { label: 'DoS Results', icon: <FileText className="w-5 h-5" />, path: '/dean-of-studies/results' },
@@ -186,7 +188,7 @@ const navConfig: Record<string, NavItem[]> = {
     // Marklist removed per requirements — Class List kept
     { label: 'Class List', icon: <FileSpreadsheet className="w-5 h-5" />, path: '/teacher/class-list' },
     { label: 'Assessment Progress', icon: <BarChart3 className="w-5 h-5" />, path: '/teacher/assessment-progress' },
-    { label: 'Attendance', icon: <ClipboardList className="w-5 h-5" />, path: '/teacher/attendance' },
+    { label: 'Student Attendance', icon: <ClipboardList className="w-5 h-5" />, path: '/teacher/attendance' },
     { label: 'Homework & Papers', icon: <BookOpen className="w-5 h-5" />, path: '/teacher/homework' },
     { label: 'Upload Papers', icon: <Upload className="w-5 h-5" />, path: '/teacher/upload-papers' },
     { label: 'My Learners', icon: <Users className="w-5 h-5" />, path: '/teacher/students' },
@@ -201,7 +203,7 @@ const navConfig: Record<string, NavItem[]> = {
     { label: 'Dashboard', icon: <LayoutDashboard className="w-5 h-5" />, path: '/student' },
     { label: 'My Results', icon: <Award className="w-5 h-5" />, path: '/student/results' },
     { label: 'Fees', icon: <CreditCard className="w-5 h-5" />, path: '/student/fees' },
-    { label: 'Attendance', icon: <ClipboardList className="w-5 h-5" />, path: '/student/attendance' },
+    { label: 'Student Attendance', icon: <ClipboardList className="w-5 h-5" />, path: '/student/attendance' },
     { label: 'Homework', icon: <BookOpen className="w-5 h-5" />, path: '/student/homework' },
     { label: 'Papers', icon: <FileText className="w-5 h-5" />, path: '/student/papers' },
     { label: 'Report Card', icon: <FileText className="w-5 h-5" />, path: '/student/report-card' },
@@ -330,12 +332,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     navigate('/auth/login');
   };
 
-  const handleWhatsAppShare = () => {
-    const url = encodeURIComponent(window.location.href);
-    const text = encodeURIComponent(`Check out Zamifu Analytics - Intelligent School Management System: ${window.location.origin}`);
-    window.open(`https://wa.me/?text=${text}%20${url}`, '_blank');
-  };
-
   return (
     <div className="min-h-screen bg-[#F5F3EF]">
       <ImpersonationBanner />
@@ -447,13 +443,15 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 Switch to Teacher View
               </Link>
             )}
-            <button
-              onClick={handleWhatsAppShare}
+            <a
+              href={SUPPORT_WHATSAPP_URL}
+              target="_blank"
+              rel="noopener noreferrer"
               className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-green-400 hover:bg-green-600 hover:text-white transition-all w-full font-medium"
             >
-              <Share2 className="w-5 h-5" />
-              Share via WhatsApp
-            </button>
+              <MessageSquare className="w-5 h-5 flex-shrink-0" />
+              Chat with Support on WhatsApp
+            </a>
             <button
               onClick={handleLogout}
               className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm bg-red-600/20 text-red-400 hover:bg-red-600 hover:text-white transition-all w-full font-medium"
@@ -488,14 +486,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 <Home className="w-4 h-4" />
                 <span className="hidden sm:inline">Home</span>
               </Link>
-              <button
-                onClick={handleWhatsAppShare}
+              <a
+                href={SUPPORT_WHATSAPP_URL}
+                target="_blank"
+                rel="noopener noreferrer"
                 className="hidden md:flex items-center gap-1.5 text-sm text-green-600 hover:text-green-800 font-medium"
-                title="Share via WhatsApp"
+                title="Chat with Support on WhatsApp"
               >
-                <Share2 className="w-4 h-4" />
-                <span className="hidden lg:inline">Share</span>
-              </button>
+                <MessageSquare className="w-4 h-4 flex-shrink-0" />
+                <span>Chat with Support on WhatsApp</span>
+              </a>
               <button
                 onClick={handleLogout}
                 className="flex items-center gap-1.5 text-sm text-red-600 hover:text-red-800 font-medium"

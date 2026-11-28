@@ -131,7 +131,7 @@ export default function MyAttendancePage() {
           <Link to={dashboardPath} className="mb-1 inline-flex items-center gap-1 text-xs font-semibold text-gray-500 hover:text-gray-800">
             <ArrowLeft className="h-3.5 w-3.5" /> Back to dashboard
           </Link>
-          <h1 className="text-2xl font-bold text-[#111111]">My Attendance</h1>
+          <h1 className="text-2xl font-bold text-[#111111]">Staff Attendance</h1>
           <p className="mt-1 text-sm text-[#666666]">
             Clock in and out at school, then review your punctuality record.
           </p>

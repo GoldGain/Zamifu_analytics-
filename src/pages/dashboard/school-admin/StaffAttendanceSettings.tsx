@@ -28,6 +28,7 @@ import {
   timeToMinutes,
   toTimeInput,
   workingDaysLabel,
+  type AttendanceSecurityMode,
   type SchoolAttendanceSettings,
 } from '@/lib/staffAttendance';
 
@@ -45,6 +46,7 @@ interface SettingsForm {
   grace_period: string;
   timezone: string;
   workingDays: number[];
+  securityMode: AttendanceSecurityMode;
   enabled: boolean;
 }
 
@@ -59,8 +61,27 @@ const emptyForm: SettingsForm = {
   grace_period: '15',
   timezone: 'Africa/Nairobi',
   workingDays: [1, 2, 3, 4, 5],
+  securityMode: 'face',
   enabled: false,
 };
+
+const securityOptions: { value: AttendanceSecurityMode; label: string; description: string }[] = [
+  {
+    value: 'face',
+    label: 'Face Recognition ONLY',
+    description: 'Capture a live selfie for each clock-in. The selfie is saved for school admin review; this is not an automated face match.',
+  },
+  {
+    value: 'signature',
+    label: 'Signature ONLY',
+    description: 'Draw a signature for each clock-in. The server compares the signature strokes against the staff member’s enrolled signature.',
+  },
+  {
+    value: 'both',
+    label: 'Both (Face + Signature)',
+    description: 'Require both a live selfie saved for admin review and a signature verified by server-side stroke comparison.',
+  },
+];
 
 export default function StaffAttendanceSettingsPage() {
   const { user } = useAuth();
@@ -102,6 +123,7 @@ export default function StaffAttendanceSettingsPage() {
         grace_period: String(settings.grace_period ?? 15),
         timezone: settings.attendance_timezone || 'Africa/Nairobi',
         workingDays: settings.attendance_working_days?.length ? settings.attendance_working_days : [1, 2, 3, 4, 5],
+        securityMode: settings.attendance_security_mode || 'face',
         enabled: Boolean(settings.staff_attendance_enabled),
       });
       setLastUpdated(settings.updated_at || null);
@@ -190,6 +212,7 @@ export default function StaffAttendanceSettingsPage() {
         grace_period: Math.round(Number(form.grace_period)),
         attendance_timezone: form.timezone,
         attendance_working_days: form.workingDays.slice().sort((a, b) => a - b),
+        attendance_security_mode: form.securityMode,
         staff_attendance_enabled: form.enabled,
       };
       const { data, error: updateError } = await db
@@ -279,6 +302,41 @@ export default function StaffAttendanceSettingsPage() {
           <CheckCircle2 className="h-4 w-4" /> Settings saved. Staff will see the new rules immediately.
         </div>
       )}
+
+      <fieldset className="min-w-0 rounded-2xl border border-gray-100 bg-white p-5 shadow-[4px_4px_0px_0px_rgba(0,0,0,0.06)]" aria-describedby="attendance-security-help">
+        <legend className="px-1 font-bold text-gray-900">Attendance Security Method</legend>
+        <p id="attendance-security-help" className="text-xs text-gray-500">
+          Choose the identity evidence staff must provide when they clock in. GPS geofence and operating-hour rules still apply to every method; existing GPS clock-out rules are unchanged.
+        </p>
+        <div className="mt-4 grid gap-3 md:grid-cols-3">
+          {securityOptions.map((option) => (
+            <label
+              key={option.value}
+              className={`flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition-colors ${form.securityMode === option.value ? 'border-blue-600 bg-blue-50' : 'border-gray-200 hover:bg-gray-50'}`}
+            >
+              <input
+                type="radio"
+                name="attendance-security-mode"
+                value={option.value}
+                checked={form.securityMode === option.value}
+                onChange={() => setField('securityMode', option.value)}
+                aria-describedby={`attendance-security-${option.value}-description`}
+                className="mt-0.5 h-4 w-4 flex-shrink-0 accent-blue-600"
+              />
+              <span>
+                <span className="block text-sm font-bold text-gray-900">{option.label}</span>
+                <span id={`attendance-security-${option.value}-description`} className="mt-1 block text-xs leading-relaxed text-gray-600">{option.description}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        <div className="mt-4 rounded-xl border border-amber-100 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900">
+          <p className="font-bold">90-day retention & enrollment renewal</p>
+          <p className="mt-1">
+            Attendance selfies and signature evidence are retained for 90 days. Staff enroll the required face and/or signature in My Profile and must renew their enrollment every 90 days to continue using the selected method.
+          </p>
+        </div>
+      </fieldset>
 
       <div className="rounded-2xl border border-gray-100 bg-white p-4 shadow-[4px_4px_0px_0px_rgba(0,0,0,0.06)] sm:p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">

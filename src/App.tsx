@@ -81,6 +81,7 @@ import SchoolAdminSchoolSettings from '@/pages/dashboard/school-admin/SchoolSett
 import SchoolAdminStaffAttendanceSettings from '@/pages/dashboard/school-admin/StaffAttendanceSettings';
 import SchoolAdminStaffAttendanceReport from '@/pages/dashboard/school-admin/StaffAttendanceReport';
 import MyStaffAttendance from '@/pages/dashboard/staff/MyAttendance';
+import StaffProfile from '@/pages/dashboard/staff/Profile';
 import SchoolAdminSubscriptionReceipts from '@/pages/dashboard/school-admin/SubscriptionReceipts';
 import SchoolAdminActivityHistory from '@/pages/dashboard/school-admin/ActivityHistory';
 import SchoolAdminLibrary from '@/pages/dashboard/school-admin/Library';
@@ -335,6 +336,7 @@ function AppRoutes() {
 
       {/* Staff self-service attendance for every tracked staff role */}
       <Route path="/staff/attendance" element={<ProtectedRoute allowedRoles={['teacher', 'bursar', 'store_keeper', 'school_admin']}><MyStaffAttendance /></ProtectedRoute>} />
+      <Route path="/staff/profile" element={<ProtectedRoute allowedRoles={['teacher', 'bursar', 'store_keeper', 'school_admin']}><StaffProfile /></ProtectedRoute>} />
 
       {/* Teacher routes */}
       <Route path="/teacher" element={<ProtectedRoute allowedRoles={['teacher']}><TeacherDashboard /></ProtectedRoute>} />

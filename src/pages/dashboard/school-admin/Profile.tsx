@@ -4,6 +4,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { User, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import PhotoUpload from '@/components/PhotoUpload';
+import AttendanceSecurityEnrollment from '@/components/staff/AttendanceSecurityEnrollment';
 
 export default function SchoolAdminProfile() {
   const { user, refreshProfile } = useAuth();
@@ -39,6 +40,8 @@ export default function SchoolAdminProfile() {
         <h1 className="text-2xl font-bold text-[#111111]">My Profile</h1>
         <p className="text-sm text-[#666666]">Manage your profile photo and account information</p>
       </div>
+
+      <AttendanceSecurityEnrollment />
 
       <div className="bg-white rounded-2xl p-6 shadow-[4px_4px_0px_0px_rgba(0,0,0,0.08)]">
         <div className="flex items-center gap-3 mb-6">

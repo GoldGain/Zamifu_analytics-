@@ -22,6 +22,7 @@ import {
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabaseUntyped } from '@/lib/supabase/client';
+import AttendanceEvidenceModal from '@/components/staff/AttendanceEvidenceModal';
 import { downloadStaffAttendancePdf, type PdfAttendanceRow, type PdfSummary } from '@/lib/staffAttendancePdf';
 import {
   SCHOOL_ATTENDANCE_SELECT,
@@ -74,6 +75,7 @@ export default function StaffAttendanceReportPage() {
   const [recordsLoading, setRecordsLoading] = useState(false);
   const [error, setError] = useState('');
   const [overrideTarget, setOverrideTarget] = useState<StaffMember | null>(null);
+  const [evidenceTarget, setEvidenceTarget] = useState<{ record: StaffAttendanceRecord; staff: StaffMember } | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
 
   const loadBase = useCallback(async () => {
@@ -610,6 +612,16 @@ export default function StaffAttendanceReportPage() {
                           </td>
                           <td className="whitespace-nowrap px-4 py-3 text-right">
                             <div className="inline-flex items-center gap-1">
+                              {row.record && user?.role === 'school_admin' && (
+                                <button
+                                  type="button"
+                                  onClick={() => setEvidenceTarget({ record: row.record!, staff: row.staff })}
+                                  className="rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-bold text-blue-800 hover:bg-blue-100"
+                                  title="Review private evidence or permanently delete this attendance record"
+                                >
+                                  Evidence / Delete
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => setOverrideTarget(row.staff)}
@@ -681,6 +693,14 @@ export default function StaffAttendanceReportPage() {
         )}
       </div>
 
+      {evidenceTarget && (
+        <AttendanceEvidenceModal
+          record={evidenceTarget.record}
+          staffName={staffDisplayName(evidenceTarget.staff)}
+          onClose={() => setEvidenceTarget(null)}
+          onDeleted={() => { setEvidenceTarget(null); void loadRecords(); }}
+        />
+      )}
       {overrideTarget && school && (
         <ManualOverrideModal
           staff={overrideTarget}

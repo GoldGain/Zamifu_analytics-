@@ -201,7 +201,7 @@ export default function TeacherAttendance() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-[#111111]">Mark Attendance</h1>
+          <h1 className="text-2xl font-bold text-[#111111]">Student Attendance</h1>
           <p className="text-sm text-[#666666]">Take attendance only for the class assigned to you</p>
         </div>
         {selectedClass && students.length > 0 && (

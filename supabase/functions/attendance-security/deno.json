@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "lib": ["deno.ns", "dom", "esnext"]
+  },
+  "tasks": {
+    "check": "deno check index.ts signature.ts",
+    "test": "deno run --allow-read ../../../scripts/test-attendance-security.ts"
+  },
+  "lint": {
+    "rules": {
+      "exclude": ["no-import-prefix"]
+    }
+  },
+  "fmt": {
+    "lineWidth": 110,
+    "indentWidth": 2
+  }
+}
