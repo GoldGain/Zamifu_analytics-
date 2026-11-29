@@ -169,11 +169,18 @@ export default function NotificationBell() {
           </div>
           <div className="border-t border-slate-100 bg-slate-50 px-4 py-3">
             {pushActive ? (
-              <button type="button" onClick={() => void disablePush()} disabled={pushBusy} className="text-xs font-medium text-slate-600 underline underline-offset-2 disabled:opacity-50">{pushBusy ? 'Updating…' : 'Disable push on this device'}</button>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-medium text-emerald-800">Phone notifications are enabled on this device.</p>
+                <button type="button" onClick={() => void disablePush()} disabled={pushBusy} className="text-xs font-medium text-slate-600 underline underline-offset-2 disabled:opacity-50">{pushBusy ? 'Updating…' : 'Disable on this device'}</button>
+              </div>
             ) : (
-              <button type="button" onClick={() => void enablePush()} disabled={pushBusy} className="text-xs font-semibold text-blue-700 hover:text-blue-900 disabled:opacity-50">{pushBusy ? 'Enabling…' : 'Enable push notifications on this device'}</button>
+              <div className="rounded-xl border border-blue-100 bg-blue-50 p-3">
+                <p className="text-sm font-semibold text-slate-900">Get new messages on your phone</p>
+                <p className="mt-1 text-xs leading-5 text-slate-600">Allow notifications on this device to see important school updates even when the app is closed.</p>
+                <button type="button" onClick={() => void enablePush()} disabled={pushBusy} className="mt-3 inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50">{pushBusy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Bell className="h-4 w-4" />}{pushBusy ? 'Enabling…' : 'Enable phone notifications'}</button>
+              </div>
             )}
-            <p className="mt-1 text-[11px] text-slate-500">Push permission is requested only when you choose to enable it.</p>
+            <p className="mt-2 text-[11px] text-slate-500">Your device receives only messages sent to your account. Permission is requested after you tap the button.</p>
           </div>
         </div>
       )}
