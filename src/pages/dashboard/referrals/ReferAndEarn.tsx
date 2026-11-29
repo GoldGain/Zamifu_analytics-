@@ -99,13 +99,16 @@ export default function ReferAndEarn() {
       </div>
       <div className="bg-white border border-gray-200 rounded-xl p-5">
         <h2 className="font-semibold mb-3">Schools you referred</h2>
+        <p className="mb-3 text-xs text-gray-500">New registrations appear here as soon as they use your referral code. Payment is not required for a school to appear; unpaid referrals show as Registered · unpaid.</p>
+        <div className="overflow-x-auto">
         <table className="w-full text-sm text-left">
           <thead className="bg-gray-50"><tr>{['School', 'Referred on', 'Status', 'Commission'].map((h) => <th key={h} className="px-3 py-2 font-semibold">{h}</th>)}</tr></thead>
           <tbody>
             {(data?.recent_referrals || []).length === 0 ? <tr><td colSpan={4} className="px-3 py-6 text-center text-gray-500">Share your link to get your first school.</td></tr>
-            : (data?.recent_referrals || []).map((row, i) => <tr key={`${row.school_name}-${i}`} className="border-t"><td className="px-3 py-2 font-medium">{row.school_name || 'School'}</td><td className="px-3 py-2">{when(row.created_at)}</td><td className="px-3 py-2 capitalize">{row.status}</td><td className="px-3 py-2">{row.commission_amount ? kes(row.commission_amount) : '—'}</td></tr>)}
+            : (data?.recent_referrals || []).map((row, i) => <tr key={`${row.school_name}-${i}`} className="border-t"><td className="px-3 py-2 font-medium">{row.school_name || 'School'}</td><td className="px-3 py-2">{when(row.created_at)}</td><td className="px-3 py-2">{row.status === 'pending' ? 'Registered · unpaid' : row.status === 'converted' ? 'Paid' : row.status}</td><td className="px-3 py-2">{row.commission_amount ? kes(row.commission_amount) : 'Earned after payment'}</td></tr>)}
           </tbody>
         </table>
+        </div>
       </div>
     </div>
   );

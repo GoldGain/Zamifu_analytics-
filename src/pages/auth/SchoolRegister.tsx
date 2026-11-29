@@ -242,8 +242,13 @@ export default function SchoolRegister() {
       });
       const referralCode = form.referral_code.trim().toUpperCase();
       if (referralCode && data?.school?.code) {
-        const { data: redeemed } = await (supabase as any).rpc('redeem_referral_code', { p_code: referralCode, p_school_code: data.school.code });
-        if ((redeemed as any)?.ok) toast.success('Referral code applied.');
+        const { data: redeemed, error: referralError } = await (supabase as any).rpc('redeem_referral_code', { p_code: referralCode, p_school_code: data.school.code });
+        if (!referralError && (redeemed as any)?.ok) {
+          toast.success('Referral code applied.');
+        } else {
+          console.error('Referral code could not be applied after school registration:', referralError || (redeemed as any)?.reason);
+          toast.error('Your school is registered, but the referral code could not be applied. Please contact support before making a subscription payment.');
+        }
       }
       setResult(data);
       setStep(5);
