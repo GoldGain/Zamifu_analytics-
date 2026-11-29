@@ -41,3 +41,24 @@ Keep the existing Zamifu dashboard visual style and retain both SMS composer pag
 - `supabase/functions/send-push-notification/index.ts`: remove insecure unauthenticated caller-selected push delivery.
 - `supabase/migrations`: metadata columns, subscription endpoint fields/indexes and notification RLS/grants.
 - `src/pages/dashboard/school-admin/Results.tsx`, `src/pages/dashboard/class-teacher/Dashboard.tsx`, `supabase/functions/process-trial-expiry-notifications/index.ts`: preserve existing notification events through the revised path/service-role writer.
+
+
+# Income & Expenditure finance module plan (2026-11-29)
+
+## Scope and required behavior
+Add an independent school operating-income/expense ledger, with full Bursar management and School Admin read-only monitoring, to the existing React/Vite/Supabase application. Include the specified Income/Expenditure forms and categories, payment methods, three financial summaries, month/term filters, transaction lists, and monthly/termly PDFs. Protect both routes and rows by role and school; all other roles have no access. Preserve existing student Fee Management behavior and tables.
+
+## Implementation approach
+Create only an additive `school_finances` table migration, with `payment_method` alongside the specifically requested columns because the UI requires it. Use the existing `current_profile_role()` and `current_profile_school_id()` helpers plus active profile checks for strict school-scoped RLS. Bursars can SELECT/INSERT/UPDATE/DELETE their school's rows; School Admins can SELECT only; no other authenticated roles receive RLS access. Restrict inserts to the signed-in creator and prevent an update from changing the row's school or creator. Add indexes for school/type/date and school/date.
+
+Implement one shared `src/pages/dashboard/finance/FinancePage.tsx` in explicit bursar/admin modes, with access derived from the authenticated role and school ID, and use the existing portal route guards. Put calculation, category and date-range logic in `src/lib/schoolFinance.ts`, and A4 report formatting in `src/lib/schoolFinancePdf.ts`. Query current school's term boundaries from `terms`; use the same selected period consistently for the totals, list, and report. Keep edit/delete/add controls absent for the admin, and enforce mutations again in RLS. Register only the two new roles' routes and navigation entries; make no changes to student Fee Management.
+
+## Project structure and design
+- `src/App.tsx`: protected `/bursar/finance` and `/school-admin/finance` routes.
+- `src/components/layout/DashboardLayout.tsx`: the two role-specific navigation links.
+- `src/pages/dashboard/finance/FinancePage.tsx`: shared responsive page, forms, filters, summary cards, and list.
+- `src/lib/schoolFinance.ts` and `src/lib/schoolFinancePdf.ts`: shared ledger utilities and PDF reports.
+- `supabase/migrations/20261129_school_finances.sql`: isolated schema, indexes, grants, and RLS.
+- `TODO.md`: full acceptance outcomes preserved from the user's specification.
+
+Reuse the established Zamifu portal visual style, component patterns, Tailwind palette, and jsPDF/autoTable dependencies. Give accounting totals clear visual hierarchy, keep mobile layouts readable without horizontal page overflow, and distinguish income from expenditure. PDFs use the school's name, selected month/term, separate transaction breakdowns, totals/net, and generated date.

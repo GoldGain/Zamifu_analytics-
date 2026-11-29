@@ -127,6 +127,7 @@ const navConfig: Record<string, NavItem[]> = {
     nav('Classes & Timetable', 'School Calendar Settings', <Calendar className="w-5 h-5" />, '/school-admin/settings'),
 
     nav('Finance', 'Fee Overview (Read-Only)', <CreditCard className="w-5 h-5" />, '/school-admin/fees'),
+    nav('Finance', 'Finance Overview', <WalletCards className="w-5 h-5" />, '/school-admin/finance'),
     nav('Finance', 'Subscription & Receipts', <CreditCard className="w-5 h-5" />, '/school-admin/subscription-receipts'),
 
     nav('Staff & Payroll', 'Teachers', <UserCheck className="w-5 h-5" />, '/school-admin/teachers'),
@@ -165,6 +166,7 @@ const navConfig: Record<string, NavItem[]> = {
     { label: 'Dashboard', icon: <LayoutDashboard className="w-5 h-5" />, path: '/bursar' },
     { label: 'Staff Attendance', icon: <Clock className="w-5 h-5" />, path: '/staff/attendance' },
     { label: 'Fee Management', icon: <CreditCard className="w-5 h-5" />, path: '/bursar/fees' },
+    { label: 'Finance & Accounts', icon: <WalletCards className="w-5 h-5" />, path: '/bursar/finance' },
     { label: 'Refer & Earn', icon: <Gift className="w-5 h-5" />, path: '/bursar/refer-and-earn' },
     { label: 'My Profile', icon: <User className="w-5 h-5" />, path: '/staff/profile' },
   ],

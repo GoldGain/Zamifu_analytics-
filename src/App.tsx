@@ -88,6 +88,7 @@ import SchoolAdminLibrary from '@/pages/dashboard/school-admin/Library';
 import SchoolAdminInventory from '@/pages/dashboard/school-admin/Inventory';
 import StoreKeeperDashboard from '@/pages/dashboard/store-keeper/Dashboard';
 import SchoolAdminPayroll from '@/pages/dashboard/school-admin/Payroll';
+import FinancePage from '@/pages/dashboard/finance/FinancePage';
 import DeanOfStudiesDashboard from '@/pages/dashboard/dean-of-studies/Dashboard';
 import TeacherDashboard from '@/pages/dashboard/teacher/Dashboard';
 import TeacherResultsUpload from '@/pages/dashboard/teacher/ResultsUpload';
@@ -287,6 +288,7 @@ function AppRoutes() {
       <Route path="/school-admin/librarians" element={<ProtectedRoute allowedRoles={['school_admin']} lockTarget="school_admin"><SchoolAdminLibrarians /></ProtectedRoute>} />
       <Route path="/school-admin/fees" element={<ProtectedRoute allowedRoles={['school_admin']} lockTarget="school_admin"><SchoolAdminFees readOnly /></ProtectedRoute>} />
       <Route path="/school-admin/payroll" element={<ProtectedRoute allowedRoles={['school_admin']} lockTarget="school_admin"><SchoolAdminPayroll /></ProtectedRoute>} />
+      <Route path="/school-admin/finance" element={<ProtectedRoute allowedRoles={['school_admin']} lockTarget="school_admin"><FinancePage mode="admin" /></ProtectedRoute>} />
       <Route path="/school-admin/classes" element={<ProtectedRoute allowedRoles={['school_admin']} lockTarget="school_admin"><SchoolAdminClasses /></ProtectedRoute>} />
       <Route path="/school-admin/results" element={<ProtectedRoute allowedRoles={['school_admin']} lockTarget="school_admin"><SchoolAdminResults /></ProtectedRoute>} />
       <Route path="/school-admin/exam-generator" element={<ProtectedRoute allowedRoles={['school_admin']} lockTarget="school_admin"><ExamGeneratorPage /></ProtectedRoute>} />
@@ -324,6 +326,7 @@ function AppRoutes() {
       {/* Bursar routes */}
       <Route path="/bursar" element={<ProtectedRoute allowedRoles={['bursar']}><BursarDashboard /></ProtectedRoute>} />
       <Route path="/bursar/fees" element={<ProtectedRoute allowedRoles={['bursar']}><BursarFees /></ProtectedRoute>} />
+      <Route path="/bursar/finance" element={<ProtectedRoute allowedRoles={['bursar']}><FinancePage mode="bursar" /></ProtectedRoute>} />
       
       {/* Store Keeper routes */}
       <Route path="/store-keeper" element={<ProtectedRoute allowedRoles={['store_keeper']}><StoreKeeperDashboard /></ProtectedRoute>} />
