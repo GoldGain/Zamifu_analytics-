@@ -4,7 +4,7 @@ import webpush from "npm:web-push@3.6.7";
 
 const VAPID_PUBLIC_KEY = "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U";
 const STAFF_ROLES = ["teacher", "bursar", "store_keeper", "librarian"];
-const RESELLER_AUDIENCES = new Set(["all_staff", "admins_only", "teachers_only", "bursars_only", "parents_only", "students_only"]);
+const RESELLER_AUDIENCES = new Set(["all_staff", "admins_only", "teachers_only", "dos_only", "bursars_only", "librarians_only", "store_keepers_only", "parents_only", "students_only"]);
 const ADMIN_AUDIENCES = new Set(["all_staff", "specific_staff", "specific_individuals", "class_parents", "all_parents", "class_students", "all_students"]);
 const MAX_RECIPIENTS = 10000;
 const MAX_MESSAGE_LENGTH = 1800;
@@ -138,11 +138,26 @@ async function linkedParentRecipients(admin: any, schoolId: string, students: an
 async function resolveAudience(admin: any, actor: Profile, schoolId: string, audience: string, classId: string | null, userIds: unknown): Promise<Recipient[]> {
   if (actor.role === "reseller_super_admin") {
     if (!RESELLER_AUDIENCES.has(audience)) throw new Error("That audience is not available to Reseller Admins.");
+    if (audience === "dos_only") {
+      const teachers = await profileRecipients(admin, schoolId, ["teacher"]);
+      const { data: staffRows, error: staffError } = await admin.from("teachers")
+        .select("id, profile_id, is_dean_of_studies").eq("school_id", schoolId).eq("is_active", true);
+      if (staffError) throw staffError;
+      const { data: school, error: schoolError } = await admin.from("schools")
+        .select("dean_of_studies_id").eq("id", schoolId).maybeSingle();
+      if (schoolError) throw schoolError;
+      const dosIds = new Set((staffRows || [])
+        .filter((row: any) => row.is_dean_of_studies || row.id === school?.dean_of_studies_id)
+        .map((row: any) => row.profile_id));
+      return teachers.filter((teacher) => dosIds.has(teacher.id));
+    }
     const roles: Record<string, string[]> = {
       all_staff: STAFF_ROLES,
       admins_only: ["school_admin"],
       teachers_only: ["teacher"],
       bursars_only: ["bursar"],
+      librarians_only: ["librarian"],
+      store_keepers_only: ["store_keeper"],
       parents_only: ["parent"],
       students_only: ["student"],
     };

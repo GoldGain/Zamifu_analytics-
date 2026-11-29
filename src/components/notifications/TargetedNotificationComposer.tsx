@@ -5,7 +5,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { supabaseUntyped } from '@/lib/supabase/client';
 
 type Mode = 'school-admin' | 'reseller';
-type Audience = 'all_staff' | 'specific_staff' | 'specific_individuals' | 'class_parents' | 'all_parents' | 'class_students' | 'all_students' | 'admins_only' | 'teachers_only' | 'bursars_only' | 'parents_only' | 'students_only';
+type Audience = 'all_staff' | 'specific_staff' | 'specific_individuals' | 'class_parents' | 'all_parents' | 'class_students' | 'all_students' | 'admins_only' | 'teachers_only' | 'dos_only' | 'bursars_only' | 'librarians_only' | 'store_keepers_only' | 'parents_only' | 'students_only';
 type School = { id: string; name: string };
 type SchoolClass = { id: string; name: string; stream?: string | null; stream_name?: string | null };
 type StaffMember = { id: string; name: string; role: string };
@@ -21,9 +21,12 @@ const ADMIN_GROUPS: Array<{ id: Audience; label: string }> = [
 ];
 const RESELLER_GROUPS: Array<{ id: Audience; label: string }> = [
   { id: 'all_staff', label: 'All Staff' },
-  { id: 'admins_only', label: 'Admins Only' },
+  { id: 'admins_only', label: 'School Admins' },
   { id: 'teachers_only', label: 'Teachers Only' },
+  { id: 'dos_only', label: 'Dean of Studies (DoS)' },
   { id: 'bursars_only', label: 'Bursars Only' },
+  { id: 'librarians_only', label: 'Librarians Only' },
+  { id: 'store_keepers_only', label: 'Store Keepers Only' },
   { id: 'parents_only', label: 'Parents Only' },
   { id: 'students_only', label: 'Students Only' },
 ];

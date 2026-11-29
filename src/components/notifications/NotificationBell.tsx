@@ -143,7 +143,7 @@ export default function NotificationBell() {
       </button>
 
       {open && (
-        <div className="absolute right-0 top-12 z-50 w-[min(24rem,calc(100vw-1rem))] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+        <div className="absolute right-0 top-12 z-50 w-[min(28rem,calc(100vw-1rem))] max-w-[calc(100vw-1rem)] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
           <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
             <div><h2 className="font-semibold text-slate-900">Notifications</h2><p className="text-xs text-slate-500">{unread} unread</p></div>
             <div className="flex items-center gap-2">
@@ -151,16 +151,16 @@ export default function NotificationBell() {
               <button type="button" onClick={() => void refresh()} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label="Refresh notifications"><LoaderCircle className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /></button>
             </div>
           </div>
-          <div className="max-h-[min(65vh,28rem)] overflow-y-auto">
+          <div className="max-h-[min(78vh,42rem)] overflow-x-hidden overflow-y-auto overscroll-contain">
             {items.length === 0 ? (
               <div className="px-5 py-9 text-center"><BellRing className="mx-auto mb-2 h-7 w-7 text-slate-300" /><p className="text-sm font-medium text-slate-700">You’re all caught up</p><p className="mt-1 text-xs text-slate-500">New messages for you will appear here.</p></div>
             ) : items.map((item) => (
-              <button key={item.id} type="button" onClick={() => void markOneRead(item)} className={`block w-full border-b border-slate-100 px-4 py-3 text-left transition hover:bg-slate-50 ${item.is_read ? 'bg-white' : 'bg-blue-50/60'}`}>
+              <button key={item.id} type="button" onClick={() => void markOneRead(item)} className={`block w-full whitespace-normal border-b border-slate-100 px-4 py-3 text-left transition hover:bg-slate-50 ${item.is_read ? 'bg-white' : 'bg-blue-50/60'}`}>
                 <span className="flex items-start gap-2">
                   <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${item.is_read ? 'bg-slate-300' : 'bg-red-600'}`} />
                   <span className="min-w-0 flex-1">
-                    <span className="flex items-center justify-between gap-2"><span className="truncate text-sm font-semibold text-slate-900">{item.title}</span>{item.is_read && <Check size={14} className="shrink-0 text-slate-400" />}</span>
-                    <span className="mt-1 block whitespace-pre-wrap break-words text-sm leading-5 text-slate-600">{item.message}</span>
+                    <span className="flex items-start justify-between gap-2"><span className="min-w-0 whitespace-normal break-words text-sm font-semibold leading-5 text-slate-900 [overflow-wrap:anywhere]">{item.title}</span>{item.is_read && <Check size={14} className="mt-0.5 shrink-0 text-slate-400" />}</span>
+                    <span className="mt-1 block whitespace-pre-wrap break-words text-sm leading-5 text-slate-600 [overflow-wrap:anywhere]">{item.message}</span>
                     <span className="mt-2 block text-[11px] text-slate-400">{item.created_at ? new Date(item.created_at).toLocaleString() : ''}{item.is_read ? ' · Read' : ' · New'}</span>
                   </span>
                 </span>
