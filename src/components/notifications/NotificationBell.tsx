@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router';
 import { Bell, BellRing, Check, CheckCheck, LoaderCircle } from 'lucide-react';
 import { toast } from 'sonner';
@@ -29,6 +30,9 @@ export default function NotificationBell() {
   const [loading, setLoading] = useState(false);
   const [pushActive, setPushActive] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
+  const [pushPermission, setPushPermission] = useState<NotificationPermission | 'unsupported'>(() =>
+    typeof window !== 'undefined' && 'Notification' in window && 'serviceWorker' in navigator && 'PushManager' in window ? Notification.permission : 'unsupported',
+  );
 
   const refresh = useCallback(async () => {
     if (!user?.id) return;
@@ -67,14 +71,17 @@ export default function NotificationBell() {
   }, [user?.id, user?.role, refresh]);
 
   useEffect(() => {
-    if (!open || !('serviceWorker' in navigator)) return;
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
     let alive = true;
     void navigator.serviceWorker.ready.then(async (registration) => {
       const subscription = await registration.pushManager.getSubscription();
-      if (alive) setPushActive(Boolean(subscription));
+      if (alive) {
+        setPushActive(Boolean(subscription));
+        setPushPermission('Notification' in window ? Notification.permission : 'unsupported');
+      }
     }).catch(() => { if (alive) setPushActive(false); });
     return () => { alive = false; };
-  }, [open]);
+  }, [user?.id]);
 
   if (!user || user.role === 'reseller_super_admin') return null;
 
@@ -112,12 +119,21 @@ export default function NotificationBell() {
   };
 
   const enablePush = async () => {
+    if (pushPermission === 'denied') {
+      toast.error('Notifications are blocked by your browser. Allow them for this site in browser settings, then return here.');
+      return;
+    }
+    if (pushPermission === 'unsupported') {
+      toast.error('This browser does not support web push notifications. Try a current browser and install Zamifu on iPhone.');
+      return;
+    }
     setPushBusy(true);
     const success = await subscribeToPush(user.id, supabaseUntyped);
     setPushBusy(false);
     setPushActive(success);
+    setPushPermission('Notification' in window ? Notification.permission : 'unsupported');
     if (success) toast.success('Push notifications enabled on this device.');
-    else toast.error('Could not enable push. Check browser permission and install the app on iPhone.');
+    else toast.error('Could not enable push. Check browser permission, then try again. On iPhone, install Zamifu to your Home Screen first.');
   };
 
   const disablePush = async () => {
@@ -129,12 +145,15 @@ export default function NotificationBell() {
     else toast.error('Could not remove this device subscription.');
   };
 
+  const showPortalPrompt = !pushActive && pushPermission !== 'unsupported';
+
   return (
-    <div className="relative z-40">
+    <div className="relative z-[60] flex items-center gap-1">
+      {showPortalPrompt && <button type="button" onClick={() => void enablePush()} disabled={pushBusy} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-blue-700 px-2.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-800 disabled:opacity-60 sm:px-3 sm:text-sm" aria-label="Enable phone notifications">{pushBusy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <BellRing className="h-4 w-4" />}<span className="max-w-[7.5rem] leading-tight">{pushBusy ? 'Enabling…' : 'Enable alerts'}</span></button>}
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
-        className="relative inline-flex h-10 w-10 items-center justify-center rounded-xl text-slate-700 transition hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+        className="relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-700 transition hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
         aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'}
         aria-expanded={open}
       >
@@ -142,8 +161,8 @@ export default function NotificationBell() {
         {unread > 0 && <span className="absolute -right-0.5 -top-0.5 min-w-5 rounded-full bg-red-600 px-1 text-center text-[10px] font-bold leading-5 text-white shadow" aria-label={`${unread} unread`}>{unread > 99 ? '99+' : unread}</span>}
       </button>
 
-      {open && (
-        <div className="absolute right-0 top-12 z-50 w-[min(28rem,calc(100vw-1rem))] max-w-[calc(100vw-1rem)] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+      {open && createPortal(
+        <div className="fixed inset-x-2 bottom-2 top-14 z-[100] flex max-h-[calc(100dvh-4rem)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:inset-x-auto sm:bottom-auto sm:right-4 sm:top-16 sm:max-h-[calc(100dvh-5rem)] sm:w-[min(28rem,calc(100vw-2rem))]">
           <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
             <div><h2 className="font-semibold text-slate-900">Notifications</h2><p className="text-xs text-slate-500">{unread} unread</p></div>
             <div className="flex items-center gap-2">
@@ -151,7 +170,7 @@ export default function NotificationBell() {
               <button type="button" onClick={() => void refresh()} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label="Refresh notifications"><LoaderCircle className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /></button>
             </div>
           </div>
-          <div className="max-h-[min(78vh,42rem)] overflow-x-hidden overflow-y-auto overscroll-contain">
+          <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
             {items.length === 0 ? (
               <div className="px-5 py-9 text-center"><BellRing className="mx-auto mb-2 h-7 w-7 text-slate-300" /><p className="text-sm font-medium text-slate-700">You’re all caught up</p><p className="mt-1 text-xs text-slate-500">New messages for you will appear here.</p></div>
             ) : items.map((item) => (
@@ -182,7 +201,8 @@ export default function NotificationBell() {
             )}
             <p className="mt-2 text-[11px] text-slate-500">Your device receives only messages sent to your account. Permission is requested after you tap the button.</p>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
