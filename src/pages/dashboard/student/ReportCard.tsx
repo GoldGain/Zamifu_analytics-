@@ -7,23 +7,12 @@ import PhotoZoomModal from '@/components/PhotoZoomModal';
 import { toast } from 'sonner';
 import {
   generateUniqueAIComment,
-  drawTrendGraph,
-  addSignaturesToPDF,
-  drawReportFooter,
-  drawReportHeader,
-  drawStudentInfo,
-  drawResultsTable,
-  drawPathwayPerformance,
-  drawSummaryBox,
-  drawDeviation,
   drawAchievements,
-  drawAIComment,
-  canFitReportCardOptionalSection,
-  getReportCardCommentBottomY,
   drawNextTermStartDate,
   getPercentage,
   formatPosition,
   buildPerformanceTrend,
+  renderSharedReportCard,
   type SchoolInfo,
   type SignatureInfo,
   type PerformanceTrendRecord,
@@ -326,40 +315,15 @@ export default function StudentReportCard() {
         showOverallPositions ? position : null, totalStudents || 0, isNew, classDataForGrading, subjectScores
       );
 
-      await drawReportHeader(doc, { ...schoolInfo, report_class: formatClassStream(classDataForGrading), report_term: term?.name, report_year: term?.academic_year, report_assessment: results[0]?.school_exams?.name }, {
-        name: studentFullName,
-        photoUrl: student.photo_url || null,
+      await renderSharedReportCard({
+        doc, schoolInfo, signatures, classData: classDataForGrading, band,
+        learner: { name: studentFullName, photoUrl: student.photo_url || null, admissionNumber: student.admission_number || 'N/A', classLabel: formatClassStream(classDataForGrading), termName: term?.name || '', academicYear: term?.academic_year || '', positionLabel: positionStr, assessmentLabel: results[0]?.school_exams?.name || undefined, assessmentNumber: student.assessment_number || null },
+        rows: results, average: avgPercentage, totalPoints, trendData, aiComment, showOverallPositions,
+        hideMarks: (results[0]?.school_exams as any)?.result_input_type === 'points',
+        rankingDetails,
+        previousComparison: { showDeviation: previousAvg !== null },
+        studentInfoOptions: { hideMarks: (results[0]?.school_exams as any)?.result_input_type === 'points', showPoints: !isPrimary, totalMarks: rankingDetails ? `${Math.round(rankingDetails.totalMarks)} marks out of 700` : undefined, totalPoints: rankingDetails ? `${rankingDetails.totalPoints} points out of ${rankingPointsMaxForClass(classDataForGrading)}` : undefined, pathway: student.pathway, track: student.track, overallGrade: learnerMetrics?.count ? (() => { const grade: any = pointsOnlyCard ? gradeFromPoints(avgPercentage, classDataForGrading) : calculateGradeForClass(avgPercentage, classDataForGrading); return 'subLevel' in grade ? grade.subLevel : grade.grade; })() : 'N/A', showPathway: usesSevenSubjectRanking(classDataForGrading) && !is844Class, is844: is844Class, showOverallPositions },
       });
-
-      drawStudentInfo(
-        doc,
-        studentFullName,
-        student.admission_number || 'N/A',
-        formatClassStream(classDataForGrading),
-        term?.name || '',
-        term?.academic_year || '',
-        positionStr,
-        48,
-        results[0]?.school_exams?.name || undefined,
-        student.assessment_number || undefined,
-        { hideMarks: (results[0]?.school_exams as any)?.result_input_type === 'points', showPoints: !isPrimary, totalMarks: rankingDetails ? `${Math.round(rankingDetails.totalMarks)} marks out of 700` : undefined, totalPoints: rankingDetails ? `${rankingDetails.totalPoints} points out of ${rankingPointsMaxForClass(classDataForGrading)}` : undefined, pathway: student.pathway, track: student.track, overallGrade: learnerMetrics?.count ? (() => { const grade: any = pointsOnlyCard ? gradeFromPoints(avgPercentage, classDataForGrading) : calculateGradeForClass(avgPercentage, classDataForGrading); return 'subLevel' in grade ? grade.subLevel : grade.grade; })() : 'N/A', showPathway: usesSevenSubjectRanking(classDataForGrading) && !is844Class, is844: is844Class, showOverallPositions },
-      );
-
-      const qrOptions = { assessmentNumber: student.assessment_number };
-      const commentBottomY = getReportCardCommentBottomY(doc, schoolInfo, qrOptions);
-      let tableEndY = drawResultsTable(doc, results, classDataForGrading, results[0]?.school_exams?.name ? 75 : 69, { hideMarks: (results[0]?.school_exams as any)?.result_input_type === 'points', showDeviation: previousAvg !== null, rankingDetails });
-      if (band === 'junior') tableEndY = drawPathwayPerformance(doc, results, tableEndY + 4);
-      const summaryEndY = drawSummaryBox(doc, results, avgPercentage, totalPoints, positionStr, classDataForGrading, tableEndY + 4, undefined, rankingDetails, showOverallPositions, (results[0]?.school_exams as any)?.result_input_type === 'points');
-      const devEndY = drawDeviation(doc, deviation, null, null, summaryEndY);
-      let trendEndY = devEndY;
-      if (trendData.length >= 1 && canFitReportCardOptionalSection(doc, devEndY + 3, 32, aiComment, schoolInfo, qrOptions)) {
-        trendEndY = drawTrendGraph(doc, trendData, 14, devEndY + 3, 182, 28, band) + 2;
-      }
-      const commentEndY = drawAIComment(doc, aiComment, trendEndY + 2, { bottomY: commentBottomY });
-      await addSignaturesToPDF(doc, signatures, commentEndY, schoolInfo, qrOptions);
-
-      // Footer anchored to the bottom of the last page (never pushes content down)
-      drawReportFooter(doc);
 
       doc.save(`report_card_${student.first_name}_${student.last_name}_${term?.name}.pdf`);
       toast.success('Report card downloaded!');

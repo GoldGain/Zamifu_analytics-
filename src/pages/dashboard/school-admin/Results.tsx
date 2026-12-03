@@ -34,6 +34,7 @@ import {
   ordinal,
   SUBJECT_ORDER,
   buildPerformanceTrend,
+  renderSharedReportCard,
   type SchoolInfo,
   type SignatureInfo,
   type PerformanceTrendRecord,
@@ -1943,11 +1944,6 @@ export default function SchoolAdminResults({ scope = 'school' }: { scope?: Resul
 
       const doc = new jsPDF({ unit: 'mm', format: 'a4' });
       configurePdfFontSize(doc, fontSize);
-      await drawReportHeader(doc, { ...schoolInfo, report_class: streamLabel(classObj), report_term: termObj?.name, report_assessment: assessmentLabel, report_year: termObj?.academic_year }, {
-        name: studentFullName,
-        photoUrl: targetSummary.student?.photo_url,
-      });
-      
       const cardAssessment = s.examName || assessmentLabel || '';
       const rankPosition = classPosition || targetSummary.position || '—';
       const studentPosition = `${rankPosition}${rankPosition === 1 ? 'st' : rankPosition === 2 ? 'nd' : rankPosition === 3 ? 'rd' : 'th'} out of ${gradeSummaries.length}`;
@@ -1959,18 +1955,14 @@ export default function SchoolAdminResults({ scope = 'school' }: { scope?: Resul
       const totals = reportCardTotals(studentResultsForTable, targetSummary.totalPoints, classObj, rankingDetails);
       const examDeviation = formatExamDeviation(studentResultsForTable, previousRows, previousExamComparison?.exam?.name);
       const overallGrade = calculateGradeForClass(targetSummary.avgPct, classObj);
-      drawStudentInfo(doc, studentFullName, targetSummary.student?.admission_number || s?.admission_number || 'N/A', streamLabel(classObj), termObj?.name || '', termObj?.academic_year || '', studentPosition, 48, cardAssessment, targetSummary.student?.assessment_number || s?.assessment_number || undefined, { hideMarks: POINTS_ONLY_SUMMARY, classPosition: `${classPosition || '—'}/${rankInfo.classTotalByStudent.get(studentId) || gradeSummaries.length}`, streamPosition: directStreamPosition, totalMarks: totals.marks, totalPoints: totals.points, showPoints: totals.showPoints, overallDeviation: examDeviation, pathway: targetSummary.student?.pathway, track: targetSummary.student?.track, overallGrade: 'subLevel' in overallGrade ? overallGrade.subLevel : overallGrade.grade, showPathway: usesSevenSubjectRanking(classObj), is844: is844Curriculum(classObj), showOverallPositions: showOverallReportPositions });
-
-      const qrOptions = { assessmentNumber: targetSummary.student?.assessment_number || s?.assessment_number };
-      const commentBottomY = getReportCardCommentBottomY(doc, schoolInfo, qrOptions);
       const hasComparison = Boolean(previousExamComparison?.results?.length);
-      let currentY = drawResultsTable(doc, studentResultsForTable, classObj, cardAssessment ? 75 : 69, { hideMarks: POINTS_ONLY_SUMMARY, showStreamPosition: streamClasses.length > 1, showDeviation: hasComparison, assessmentColumns: reportCombinedAssessmentData.columns, rankingDetails });
-      if (band === 'junior') currentY = drawPathwayPerformance(doc, studentResultsForTable, currentY + 4);
-      currentY = drawSummaryBox(doc, studentResultsForTable, targetSummary.avgPct, targetSummary.totalPoints, `${classPosition || '—'}/${rankInfo.classTotalByStudent.get(studentId) || rankInfo.classTotal}`, classObj, currentY + 4, directStreamPosition, rankingDetails, showOverallReportPositions, POINTS_ONLY_SUMMARY);
-      if (trendData.length >= 1 && canFitReportCardOptionalSection(doc, currentY + 3, 32, aiComment, schoolInfo, qrOptions)) currentY = drawTrendGraph(doc, trendData, 14, currentY + 3, 182, 28, band) + 2;
-      currentY = drawAIComment(doc, aiComment, currentY + 2, { bottomY: commentBottomY });
-      await addSignaturesToPDF(doc, signatures, currentY + 2, schoolInfo, qrOptions);
-      drawReportFooter(doc);
+      await renderSharedReportCard({
+        doc, schoolInfo, signatures, classData: classObj, band,
+        learner: { name: studentFullName, photoUrl: targetSummary.student?.photo_url, admissionNumber: targetSummary.student?.admission_number || s?.admission_number || 'N/A', classLabel: streamLabel(classObj), termName: termObj?.name || '', academicYear: termObj?.academic_year || '', positionLabel: studentPosition, assessmentLabel: cardAssessment, assessmentNumber: targetSummary.student?.assessment_number || s?.assessment_number || null },
+        rows: studentResultsForTable, average: targetSummary.avgPct, totalPoints: targetSummary.totalPoints, streamPosition: directStreamPosition, rankingDetails, trendData, aiComment, showOverallPositions: showOverallReportPositions, hideMarks: POINTS_ONLY_SUMMARY,
+        previousComparison: { showDeviation: hasComparison, assessmentColumns: reportCombinedAssessmentData.columns },
+        studentInfoOptions: { hideMarks: POINTS_ONLY_SUMMARY, classPosition: `${classPosition || '—'}/${rankInfo.classTotalByStudent.get(studentId) || gradeSummaries.length}`, streamPosition: directStreamPosition, totalMarks: totals.marks, totalPoints: totals.points, showPoints: totals.showPoints, overallDeviation: examDeviation, pathway: targetSummary.student?.pathway, track: targetSummary.student?.track, overallGrade: 'subLevel' in overallGrade ? overallGrade.subLevel : overallGrade.grade, showPathway: usesSevenSubjectRanking(classObj), is844: is844Curriculum(classObj), showOverallPositions: showOverallReportPositions },
+      });
 
       const filename = `report_card_${studentFullName.replace(/\s+/g, '_')}_${termObj?.name || 'Term'}.pdf`;
       outputPdfDocument(doc, filename, outputMode, printWindow);

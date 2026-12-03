@@ -182,6 +182,46 @@ export function ensureReportCardSpace(doc: jsPDF, y: number, requiredHeight: num
   return y;
 }
 
+export interface SharedReportCardRenderInput {
+  doc: jsPDF;
+  schoolInfo: SchoolInfo;
+  signatures: SignatureInfo;
+  classData: any;
+  band: SchoolLevelBand;
+  learner: ReportCardLearnerIdentity & { admissionNumber?: string; classLabel: string; termName: string; academicYear: string; positionLabel: string; assessmentLabel?: string; assessmentNumber?: string | null };
+  rows: any[];
+  average: number;
+  totalPoints?: number | null;
+  streamPosition?: string;
+  rankingDetails?: { subjects: string[]; totalMarks: number; totalPoints: number };
+  trendData: { term: string; avg: number }[];
+  aiComment: string;
+  previousComparison?: { showDeviation?: boolean; assessmentColumns?: { id: string; label: string }[] };
+  studentInfoOptions?: Record<string, any>;
+  showOverallPositions: boolean;
+  hideMarks: boolean;
+}
+
+/**
+ * The single report-card drawing pipeline used by both School Admin and Student
+ * portals. Data preparation may differ by portal, but the exported PDF layout,
+ * spacing, optional sections, signatures, and footer must not.
+ */
+export async function renderSharedReportCard(input: SharedReportCardRenderInput): Promise<void> {
+  const { doc, schoolInfo, signatures, learner, rows, classData, band, trendData, aiComment, previousComparison, rankingDetails } = input;
+  const qrOptions = { assessmentNumber: learner.assessmentNumber };
+  await drawReportHeader(doc, { ...schoolInfo, report_class: learner.classLabel, report_term: learner.termName, report_year: learner.academicYear, report_assessment: learner.assessmentLabel }, { name: learner.name, photoUrl: learner.photoUrl || null });
+  drawStudentInfo(doc, learner.name, learner.admissionNumber || 'N/A', learner.classLabel, learner.termName, learner.academicYear, learner.positionLabel, 48, learner.assessmentLabel, learner.assessmentNumber || undefined, input.studentInfoOptions || {});
+  const commentBottomY = getReportCardCommentBottomY(doc, schoolInfo, qrOptions);
+  let currentY = drawResultsTable(doc, rows, classData, learner.assessmentLabel ? 75 : 69, { hideMarks: input.hideMarks, showStreamPosition: Boolean(input.streamPosition), showDeviation: Boolean(previousComparison?.showDeviation), assessmentColumns: previousComparison?.assessmentColumns, rankingDetails });
+  if (band === 'junior') currentY = drawPathwayPerformance(doc, rows, currentY + 4);
+  currentY = drawSummaryBox(doc, rows, input.average, input.totalPoints ?? null, learner.positionLabel, classData, currentY + 4, input.streamPosition, rankingDetails, input.showOverallPositions, input.hideMarks);
+  if (trendData.length >= 1 && canFitReportCardOptionalSection(doc, currentY + 3, 32, aiComment, schoolInfo, qrOptions)) currentY = drawTrendGraph(doc, trendData, 14, currentY + 3, 182, 28, band) + 2;
+  currentY = drawAIComment(doc, aiComment, currentY + 2, { bottomY: commentBottomY });
+  await addSignaturesToPDF(doc, signatures, currentY + 2, schoolInfo, qrOptions);
+  drawReportFooter(doc);
+}
+
 export const SUBJECT_ORDER = [
   'English',
   'Kiswahili',
