@@ -1,12 +1,38 @@
 export type CoverageState = 'taught' | 'overdue' | 'pending';
 
-export function weekFromTerm(startDate: string, date = new Date()): number {
-  const start = new Date(`${startDate}T00:00:00`);
-  const current = new Date(date);
-  start.setHours(0, 0, 0, 0);
-  current.setHours(0, 0, 0, 0);
+export type TermWindow = {
+  startDate: string;
+  endDate?: string | null;
+};
+
+function dateOnly(value: string | Date): Date {
+  if (value instanceof Date) {
+    return new Date(Date.UTC(value.getFullYear(), value.getMonth(), value.getDate()));
+  }
+  const [year, month, day] = value.slice(0, 10).split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day));
+}
+
+/** Returns the school calendar week, never less than week 1. */
+export function weekFromTerm(startDate: string, asOf: string | Date = new Date()): number {
+  const start = dateOnly(startDate);
+  const current = dateOnly(asOf);
   const days = Math.floor((current.getTime() - start.getTime()) / 86400000);
   return Math.max(1, Math.floor(days / 7) + 1);
+}
+
+export function weeksInTerm(term: TermWindow): number {
+  if (!term.endDate) return 13;
+  return Math.max(1, weekFromTerm(term.startDate, term.endDate));
+}
+
+export function currentTermWeek(term: TermWindow, asOf: string | Date = new Date()): number {
+  return Math.min(weeksInTerm(term), weekFromTerm(term.startDate, asOf));
+}
+
+export function formatDate(value: string | null | undefined): string {
+  if (!value) return '';
+  return dateOnly(value).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 }
 
 export function coverageState(targetWeek: number, dateTaught: string | null | undefined, currentWeek: number): CoverageState {
@@ -14,13 +40,18 @@ export function coverageState(targetWeek: number, dateTaught: string | null | un
   return targetWeek < currentWeek ? 'overdue' : 'pending';
 }
 
+export function overdueWeeks(targetWeek: number, currentWeek: number): number {
+  return Math.max(0, currentWeek - targetWeek);
+}
+
 export function statusForCoverage(taught: number, expected: number, overdue: number): { label: string; tone: 'green' | 'yellow' | 'red' } {
-  const percent = expected ? Math.round((taught / expected) * 100) : 0;
-  if (overdue > 0 || percent < 60) return { label: 'Lagging', tone: 'red' };
-  if (percent < 85) return { label: 'Slightly Behind', tone: 'yellow' };
-  return { label: 'On Track', tone: 'green' };
+  const completion = percent(taught, expected);
+  if (overdue > 0) return { label: 'Needs attention', tone: 'red' };
+  if (completion < 60) return { label: 'Behind schedule', tone: 'red' };
+  if (completion < 85) return { label: 'Slightly behind', tone: 'yellow' };
+  return { label: 'On track', tone: 'green' };
 }
 
 export function percent(taught: number, expected: number): number {
-  return expected ? Math.round((taught / expected) * 100) : 0;
+  return expected ? Math.min(100, Math.round((taught / expected) * 100)) : 0;
 }
