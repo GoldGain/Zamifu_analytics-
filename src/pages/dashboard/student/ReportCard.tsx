@@ -199,8 +199,7 @@ export default function StudentReportCard() {
       .order('subjects(name)');
     const combinedRow = (data || []).find((row: any) => row.school_exams?.type === 'combined');
     const reportExamId = combinedRow?.exam_id || null;
-    const reportRows = reportExamId ? (data || []).filter((row: any) => row.exam_id === reportExamId) : (data || []);
-    setResults(reportRows);
+    const baseReportRows = reportExamId ? (data || []).filter((row: any) => row.exam_id === reportExamId) : (data || []);
     if (combinedRow?.exam_id) {
       try {
         const combinedData = await fetchCombinedAssessmentData(student.school_id, { id: combinedRow.exam_id, type: 'combined' }, selectedTerm, [student.class_id]);
@@ -243,6 +242,38 @@ export default function StudentReportCard() {
     } else {
       setClassPosition(null);
     }
+
+    const { data: assignmentRows } = await supabaseUntyped
+      .from('teacher_subject_assignments')
+      .select('class_id,subject_id,subjects(name),teachers(first_name,last_name)')
+      .eq('school_id', student.school_id)
+      .eq('class_id', student.class_id)
+      .eq('is_active', true);
+    const teacherNames = new Map<string, string>();
+    (assignmentRows || []).forEach((assignment: any) => {
+      const name = `${assignment.teachers?.first_name || ''} ${assignment.teachers?.last_name || ''}`.trim();
+      if (name) teacherNames.set(normalizeLearningAreaName(assignment.subjects?.name || assignment.subject_id), name);
+    });
+    const subjectRanks = new Map<string, { classPosition: number | null; classTotal: number; streamPosition: number | null; streamTotal: number }>();
+    const subjectNames = new Set(baseReportRows.map((row: any) => normalizeLearningAreaName(row.subjects?.name || '')).filter(Boolean));
+    subjectNames.forEach((subject) => {
+      const entries = (rankedResults || []).filter((row: any) => !isExcludedResult(row) && normalizeLearningAreaName(row.subjects?.name || '') === subject).sort((a: any, b: any) => getPercentage(b) - getPercentage(a));
+      const targetIndex = entries.findIndex((row: any) => row.student_id === student.id);
+      const targetScore = targetIndex >= 0 ? getPercentage(entries[targetIndex]) : null;
+      const firstSame = targetScore === null ? -1 : entries.findIndex((row: any) => getPercentage(row) === targetScore);
+      subjectRanks.set(subject, { classPosition: firstSame >= 0 ? firstSame + 1 : null, classTotal: entries.length, streamPosition: firstSame >= 0 ? firstSame + 1 : null, streamTotal: entries.length });
+    });
+    const reportRows = baseReportRows.map((row: any) => {
+      const normalized = normalizeLearningAreaName(row.subjects?.name || '');
+      const rank = subjectRanks.get(normalized) || { classPosition: null, classTotal: 0, streamPosition: null, streamTotal: 0 };
+      const percentage = isExcludedResult(row) ? 0 : getPercentage(row);
+      const teacherName = teacherNames.get(normalized) || '—';
+      const teacherComment = normalized.toLowerCase().includes('kiswahili')
+        ? percentage >= 80 ? 'Kazi bora sana. Endelea hivyo.' : percentage >= 60 ? 'Maendeleo mazuri. Endelea kufanya mazoezi.' : percentage >= 40 ? 'Anahitaji mazoezi zaidi.' : 'Aongeze bidii na aombe msaada.'
+        : percentage >= 80 ? 'Excellent work. Keep it up.' : percentage >= 60 ? 'Good progress. Keep practising.' : percentage >= 40 ? 'Needs more practice.' : 'Work harder and seek support.';
+      return { ...row, classPosition: rank.classPosition, classTotal: rank.classTotal, streamPosition: rank.streamPosition, streamTotal: rank.streamTotal, teacherName, teacherComment };
+    });
+    setResults(reportRows);
   };
 
   const fetchTrendData = async () => {
@@ -341,10 +372,11 @@ export default function StudentReportCard() {
         doc, schoolInfo, signatures, classData: classDataForGrading, band,
         learner: { name: studentFullName, photoUrl: student.photo_url || null, admissionNumber: student.admission_number || 'N/A', classLabel: formatClassStream(classDataForGrading), termName: term?.name || '', academicYear: term?.academic_year || '', positionLabel: positionStr, assessmentLabel: results[0]?.school_exams?.name || undefined, assessmentNumber: student.assessment_number || null },
         rows: reportRows, average: avgPercentage, totalPoints, trendData, aiComment, showOverallPositions,
+        summaryPositionLabel: `${position || '—'}/${totalStudents || '—'}`,
         hideMarks: (results[0]?.school_exams as any)?.result_input_type === 'points',
         rankingDetails,
         previousComparison: { showDeviation: previousAvg !== null, assessmentColumns: combinedAssessmentData.columns },
-        studentInfoOptions: { hideMarks: (results[0]?.school_exams as any)?.result_input_type === 'points', showPoints: !isPrimary, totalMarks: rankingDetails ? `${Math.round(rankingDetails.totalMarks)} marks out of 700` : undefined, totalPoints: rankingDetails ? `${rankingDetails.totalPoints} points out of ${rankingPointsMaxForClass(classDataForGrading)}` : undefined, pathway: student.pathway, track: student.track, overallGrade: learnerMetrics?.count ? (() => { const grade: any = pointsOnlyCard ? gradeFromPoints(avgPercentage, classDataForGrading) : calculateGradeForClass(avgPercentage, classDataForGrading); return 'subLevel' in grade ? grade.subLevel : grade.grade; })() : 'N/A', showPathway: usesSevenSubjectRanking(classDataForGrading) && !is844Class, is844: is844Class, showOverallPositions },
+        studentInfoOptions: { hideMarks: (results[0]?.school_exams as any)?.result_input_type === 'points', classPosition: `${position || '—'}/${totalStudents || '—'}`, showPoints: !isPrimary, totalMarks: rankingDetails ? `${Math.round(rankingDetails.totalMarks)} marks out of 700` : undefined, totalPoints: rankingDetails ? `${rankingDetails.totalPoints} points out of ${rankingPointsMaxForClass(classDataForGrading)}` : undefined, pathway: student.pathway, track: student.track, overallGrade: learnerMetrics?.count ? (() => { const grade: any = pointsOnlyCard ? gradeFromPoints(avgPercentage, classDataForGrading) : calculateGradeForClass(avgPercentage, classDataForGrading); return 'subLevel' in grade ? grade.subLevel : grade.grade; })() : 'N/A', showPathway: usesSevenSubjectRanking(classDataForGrading) && !is844Class, is844: is844Class, showOverallPositions },
       });
 
       doc.save(`report_card_${student.first_name}_${student.last_name}_${term?.name}.pdf`);
