@@ -1,5 +1,5 @@
 const { createHash } = require('node:crypto');
-const { readFileSync, readdirSync, writeFileSync } = require('node:fs');
+const { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
@@ -51,17 +51,21 @@ async function main() {
   const actualSha256 = createHash('sha256').update(bytes).digest('hex');
   if (actualSha256 !== expectedSha256) throw new Error('Verified source archive checksum did not match.');
   writeFileSync(archive, bytes);
-  const extracted = spawnSync('tar', ['-xzf', archive], { stdio: 'inherit' });
-    // The archive supplies files this repository does not track (for example
-  // src/lib/learn-exam). It is an older snapshot, so after unpacking we restore
-  // every tracked file from the commit being built: the repository wins for any
-  // path it actually contains, and archive-only paths survive.
-  spawnSync('git', ['checkout', '--', '.'], { cwd: process.cwd(), stdio: 'inherit' });
-  console.log('Repository files restored over the archived snapshot.');
-
-if (extracted.error || extracted.status !== 0) {
+  // The archive is an older source snapshot and contains a stale package.json
+  // plus many older application files. Vercel deploy containers do not include
+  // the Git metadata needed to restore those files after extraction, so unpack
+  // only the archive-only modules required by the serverless learn-exam path.
+  const extractionDir = mkdtempSync(path.join('/tmp', 'zamifu-verified-source-'));
+  const extracted = spawnSync('tar', ['-xzf', archive, '-C', extractionDir], { stdio: 'inherit' });
+  if (extracted.error || extracted.status !== 0) {
     throw extracted.error || new Error(`Source extraction exited with status ${extracted.status}.`);
   }
+  const archiveLearnExam = path.join(extractionDir, 'src/lib/learn-exam');
+  const targetLearnExam = path.join(process.cwd(), 'src/lib/learn-exam');
+  mkdirSync(path.dirname(targetLearnExam), { recursive: true });
+  cpSync(archiveLearnExam, targetLearnExam, { recursive: true, force: false });
+  rmSync(extractionDir, { recursive: true, force: true });
+  console.log('Copied archive-only learn-exam modules without replacing repository files.');
   normalizeRelativeServerlessImports();
   canonicalizeVerifiedSeniorTopics();
   console.log(`Verified and extracted ${bytes.length} source bytes.`);
