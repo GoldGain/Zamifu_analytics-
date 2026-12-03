@@ -5,16 +5,19 @@ export type TermWindow = {
   endDate?: string | null;
 };
 
-function dateOnly(value: string | Date): Date {
+function dateOnly(value: string | Date | null | undefined): Date {
   if (value instanceof Date) {
-    return new Date(Date.UTC(value.getFullYear(), value.getMonth(), value.getDate()));
+    if (!Number.isNaN(value.getTime())) return new Date(Date.UTC(value.getFullYear(), value.getMonth(), value.getDate()));
+    return new Date(Date.UTC(1970, 0, 1));
   }
-  const [year, month, day] = value.slice(0, 10).split('-').map(Number);
+  const [year, month, day] = String(value || '').slice(0, 10).split('-').map(Number);
+  if (!year || !month || !day || month < 1 || month > 12 || day < 1 || day > 31) return new Date(Date.UTC(1970, 0, 1));
   return new Date(Date.UTC(year, month - 1, day));
 }
 
 /** Returns the school calendar week, never less than week 1. */
-export function weekFromTerm(startDate: string, asOf: string | Date = new Date()): number {
+export function weekFromTerm(startDate: string | null | undefined, asOf: string | Date = new Date()): number {
+  if (!startDate) return 1;
   const start = dateOnly(startDate);
   const current = dateOnly(asOf);
   const days = Math.floor((current.getTime() - start.getTime()) / 86400000);
@@ -22,7 +25,7 @@ export function weekFromTerm(startDate: string, asOf: string | Date = new Date()
 }
 
 export function weeksInTerm(term: TermWindow): number {
-  if (!term.endDate) return 13;
+  if (!term?.startDate || !term.endDate) return 13;
   return Math.max(1, weekFromTerm(term.startDate, term.endDate));
 }
 
