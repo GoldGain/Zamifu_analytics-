@@ -117,6 +117,7 @@ const navConfig: Record<string, NavItem[]> = {
     nav('Results & Assessments', 'Combine Exams', <FilePlus2 className="w-5 h-5" />, '/school-admin/combine-exams'),
     nav('Results & Assessments', 'Assessments', <BookOpen className="w-5 h-5" />, '/school-admin/assessments'),
     nav('Results & Assessments', 'Assessment Progress', <BarChart3 className="w-5 h-5" />, '/school-admin/assessment-progress'),
+    nav('Results & Assessments', 'Curriculum Tracker', <Brain className="w-5 h-5" />, '/school-admin/curriculum-tracker'),
     nav('Results & Assessments', 'Exam Generator', <FileText className="w-5 h-5" />, '/school-admin/exam-generator'),
 
     nav('Classes & Timetable', 'Grades', <School className="w-5 h-5" />, '/school-admin/classes'),
@@ -197,6 +198,7 @@ const navConfig: Record<string, NavItem[]> = {
     { label: 'My Learners', icon: <Users className="w-5 h-5" />, path: '/teacher/students' },
     { label: 'Lesson Plans', icon: <Sparkles className="w-5 h-5" />, path: '/teacher/lesson-plan' },
     { label: 'Curriculum Navigator', icon: <Brain className="w-5 h-5" />, path: '/teacher/curriculum' },
+    { label: 'My Curriculum Tracker', icon: <Brain className="w-5 h-5" />, path: '/teacher/curriculum-tracker' },
     { label: 'Exam Generator', icon: <FileText className="w-5 h-5" />, path: '/teacher/exam-generator' },
     { label: 'Refer & Earn', icon: <Gift className="w-5 h-5" />, path: '/teacher/refer-and-earn' },
     { label: 'My Profile', icon: <User className="w-5 h-5" />, path: '/teacher/profile' },

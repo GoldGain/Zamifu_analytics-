@@ -72,6 +72,7 @@ import SchoolAdminAssignTeachers from '@/pages/dashboard/school-admin/AssignTeac
 import SchoolAdminAssessments from '@/pages/dashboard/school-admin/Assessments';
 import SchoolAdminAssignRoles from '@/pages/dashboard/school-admin/AssignRoles';
 import SchoolAdminAssessmentProgress from '@/pages/dashboard/school-admin/AssessmentProgress';
+import SchoolAdminCurriculumTracker from '@/pages/dashboard/school-admin/CurriculumTracker';
 import SchoolAdminCommunicate from '@/pages/dashboard/school-admin/Communicate';
 import SchoolAdminPromoteClass from '@/pages/dashboard/school-admin/PromoteClass';
 import SchoolAdminClassList from '@/pages/dashboard/school-admin/ClassList';
@@ -129,6 +130,7 @@ import TeacherChangePassword from '@/pages/dashboard/teacher/ChangePassword';
 import ParentChangePassword from '@/pages/dashboard/parent/ChangePassword';
 import TimetableView from '@/pages/dashboard/TimetableView';
 import TeacherCurriculumNavigator from '@/pages/dashboard/teacher/CurriculumNavigator';
+import TeacherCurriculumTracker from '@/pages/dashboard/teacher/CurriculumTracker';
 import ExamGeneratorPage from '@/pages/dashboard/teacher/ExamGeneratorPage';
 import TeacherProfile from '@/pages/dashboard/teacher/Profile';
 import TeacherMarklist from '@/pages/dashboard/teacher/Marklist';
@@ -311,6 +313,7 @@ function AppRoutes() {
       <Route path="/school-admin/assessments" element={<ProtectedRoute allowedRoles={['school_admin']} lockTarget="school_admin"><SchoolAdminAssessments /></ProtectedRoute>} />
       <Route path="/school-admin/assign-roles" element={<ProtectedRoute allowedRoles={['school_admin']} lockTarget="school_admin"><SchoolAdminAssignRoles /></ProtectedRoute>} />
       <Route path="/school-admin/assessment-progress" element={<ProtectedRoute allowedRoles={['school_admin']} lockTarget="school_admin"><SchoolAdminAssessmentProgress /></ProtectedRoute>} />
+      <Route path="/school-admin/curriculum-tracker" element={<ProtectedRoute allowedRoles={['school_admin']} lockTarget="school_admin"><SchoolAdminCurriculumTracker /></ProtectedRoute>} />
       <Route path="/school-admin/communicate" element={<ProtectedRoute allowedRoles={['school_admin']} lockTarget="school_admin"><SchoolAdminCommunicate /></ProtectedRoute>} />
       <Route path="/school-admin/sms-settings" element={<ProtectedRoute allowedRoles={['school_admin']} lockTarget="school_admin"><SchoolAdminSMSSettings /></ProtectedRoute>} />
       <Route path="/school-admin/sms-wallet" element={<ProtectedRoute allowedRoles={['school_admin']} lockTarget="school_admin"><SchoolAdminSMSWallet /></ProtectedRoute>} />
@@ -364,6 +367,7 @@ function AppRoutes() {
       <Route path="/teacher/profile" element={<ProtectedRoute allowedRoles={['teacher']}><TeacherProfile /></ProtectedRoute>} />
           <Route path="/teacher/refer-and-earn" element={<ProtectedRoute allowedRoles={['teacher']}><ReferAndEarn /></ProtectedRoute>} />
       <Route path="/teacher/curriculum" element={<ProtectedRoute allowedRoles={['teacher']}><TeacherCurriculumNavigator /></ProtectedRoute>} />
+      <Route path="/teacher/curriculum-tracker" element={<ProtectedRoute allowedRoles={['teacher']}><TeacherCurriculumTracker /></ProtectedRoute>} />
       <Route path="/teacher/exam-generator" element={<ProtectedRoute allowedRoles={['teacher']}><ExamGeneratorPage /></ProtectedRoute>} />
       <Route path="/teacher/marklist" element={<ProtectedRoute allowedRoles={['teacher']}><TeacherMarklist /></ProtectedRoute>} />
       <Route path="/teacher/class-list" element={<ProtectedRoute allowedRoles={['teacher']}><TeacherClassList /></ProtectedRoute>} />
