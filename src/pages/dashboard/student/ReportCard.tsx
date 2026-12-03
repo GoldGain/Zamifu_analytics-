@@ -27,10 +27,12 @@ import { gradeFromPoints } from '@/lib/pointsGrading';
 import { computeBestPerSubject } from '@/lib/bestPerSubject';
 import type { BestInSubject } from '@/lib/bestPerSubject';
 import { formatClassStream } from '@/lib/class-label';
+import { normalizeLearningAreaName } from '@/lib/learningAreas';
 import { rankByPathway, rankByUnifiedRule } from '@/lib/ranking';
 import { fetchAllRows } from '@/lib/paginatedQuery';
 import { aggregateLearnerTotals, isExcludedResult, usesSevenSubjectRanking } from '@/lib/learnerTotals';
 import { isSeniorCbeClass } from '@/lib/seniorPathways';
+import { EMPTY_COMBINED_ASSESSMENT_DATA, fetchCombinedAssessmentData, type CombinedAssessmentData } from '@/lib/combined-assessment';
 
 export default function StudentReportCard() {
   const { user } = useAuth();
@@ -49,6 +51,7 @@ export default function StudentReportCard() {
   const [signatures, setSignatures] = useState<SignatureInfo>({});
   const [classBestList, setClassBestList] = useState<BestInSubject[]>([]);
   const [trendData, setTrendData] = useState<{ term: string; avg: number }[]>([]);
+  const [combinedAssessmentData, setCombinedAssessmentData] = useState<CombinedAssessmentData>(EMPTY_COMBINED_ASSESSMENT_DATA);
   const [showFontSizeDialog, setShowFontSizeDialog] = useState(false);
 
   useEffect(() => { fetchData(); }, [user?.id]);
@@ -194,7 +197,21 @@ export default function StudentReportCard() {
       .eq('school_id', student.school_id)
       .eq('term_id', selectedTerm)
       .order('subjects(name)');
-    setResults(data || []);
+    const combinedRow = (data || []).find((row: any) => row.school_exams?.type === 'combined');
+    const reportExamId = combinedRow?.exam_id || null;
+    const reportRows = reportExamId ? (data || []).filter((row: any) => row.exam_id === reportExamId) : (data || []);
+    setResults(reportRows);
+    if (combinedRow?.exam_id) {
+      try {
+        const combinedData = await fetchCombinedAssessmentData(student.school_id, { id: combinedRow.exam_id, type: 'combined' }, selectedTerm, [student.class_id]);
+        setCombinedAssessmentData(combinedData);
+      } catch (error) {
+        console.warn('Combined assessment columns unavailable for Student report card:', error);
+        setCombinedAssessmentData(EMPTY_COMBINED_ASSESSMENT_DATA);
+      }
+    } else {
+      setCombinedAssessmentData(EMPTY_COMBINED_ASSESSMENT_DATA);
+    }
     await fetchPreviousAvg();
     // Paged: PostgREST returns at most 1000 rows, and a class-sized result set
     // exceeds that, so an unpaged read would truncate the ranking cohort.
@@ -207,16 +224,17 @@ export default function StudentReportCard() {
       .order('created_at')
       .order('id')
       .range(from, to));
-    if (classResults && classResults.length > 0) {
-      setClassBestList(computeBestPerSubject(classResults, student?.classes || {}));
+    const rankedResults = reportExamId ? classResults.filter((row: any) => row.exam_id === reportExamId) : classResults;
+    if (rankedResults && rankedResults.length > 0) {
+      setClassBestList(computeBestPerSubject(rankedResults, student?.classes || {}));
     } else {
       setClassBestList([]);
     }
     // Unified ranking: the report card position must match the Student Portal
     // and the Class Summary for the same learner, term and assessment.
-    if (classResults && classResults.length > 0) {
+    if (rankedResults && rankedResults.length > 0) {
       // Same aggregation as the class summary, so both report the same total.
-      const totals = aggregateLearnerTotals(classResults, student?.classes || {});
+      const totals = aggregateLearnerTotals(rankedResults, student?.classes || {});
       const ranked = isSeniorCbeClass(student?.classes || {})
         ? rankByPathway(totals, getSchoolLevelBand(student?.classes || {}))
         : rankByUnifiedRule(totals, getSchoolLevelBand(student?.classes || {}));
@@ -314,14 +332,18 @@ export default function StudentReportCard() {
         studentFullName, avgPercentage, deviation, bestSubject, weakestSubject,
         showOverallPositions ? position : null, totalStudents || 0, isNew, classDataForGrading, subjectScores
       );
+      const reportRows = results.map((row: any) => ({
+        ...row,
+        assessmentValues: combinedAssessmentData.values.get(`${student.id}|${normalizeLearningAreaName(row.subjects?.name || '')}`) || {},
+      }));
 
       await renderSharedReportCard({
         doc, schoolInfo, signatures, classData: classDataForGrading, band,
         learner: { name: studentFullName, photoUrl: student.photo_url || null, admissionNumber: student.admission_number || 'N/A', classLabel: formatClassStream(classDataForGrading), termName: term?.name || '', academicYear: term?.academic_year || '', positionLabel: positionStr, assessmentLabel: results[0]?.school_exams?.name || undefined, assessmentNumber: student.assessment_number || null },
-        rows: results, average: avgPercentage, totalPoints, trendData, aiComment, showOverallPositions,
+        rows: reportRows, average: avgPercentage, totalPoints, trendData, aiComment, showOverallPositions,
         hideMarks: (results[0]?.school_exams as any)?.result_input_type === 'points',
         rankingDetails,
-        previousComparison: { showDeviation: previousAvg !== null },
+        previousComparison: { showDeviation: previousAvg !== null, assessmentColumns: combinedAssessmentData.columns },
         studentInfoOptions: { hideMarks: (results[0]?.school_exams as any)?.result_input_type === 'points', showPoints: !isPrimary, totalMarks: rankingDetails ? `${Math.round(rankingDetails.totalMarks)} marks out of 700` : undefined, totalPoints: rankingDetails ? `${rankingDetails.totalPoints} points out of ${rankingPointsMaxForClass(classDataForGrading)}` : undefined, pathway: student.pathway, track: student.track, overallGrade: learnerMetrics?.count ? (() => { const grade: any = pointsOnlyCard ? gradeFromPoints(avgPercentage, classDataForGrading) : calculateGradeForClass(avgPercentage, classDataForGrading); return 'subLevel' in grade ? grade.subLevel : grade.grade; })() : 'N/A', showPathway: usesSevenSubjectRanking(classDataForGrading) && !is844Class, is844: is844Class, showOverallPositions },
       });
 

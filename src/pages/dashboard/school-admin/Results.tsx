@@ -16,21 +16,7 @@ import { computeBestPerSubject } from '@/lib/bestPerSubject';
 import type { BestInSubject } from '@/lib/bestPerSubject';
 import {
   generateUniqueAIComment,
-  drawAIComment,
-  canFitReportCardOptionalSection,
-  getReportCardCommentBottomY,
-  drawTrendGraph,
-  addSignaturesToPDF,
-  drawReportHeader,
   addLogoToPDF,
-  drawPathwayPerformance,
-  drawStudentInfo,
-  drawResultsTable,
-  drawSummaryBox,
-  drawDeviation,
-  drawOverallDeviation,
-  drawAchievements,
-  drawReportFooter,
   ordinal,
   SUBJECT_ORDER,
   buildPerformanceTrend,
@@ -53,16 +39,7 @@ import { gradeFromPoints } from '@/lib/pointsGrading';
 import { rankByPathway, rankByUnifiedRule } from '@/lib/ranking';
 import { calculateKnecSevenSubjectMetrics, excludedResultCode, isExcludedResult, usesSevenSubjectRanking } from '@/lib/learnerTotals';
 import { isSeniorCbeClass } from '@/lib/seniorPathways';
-
-type CombinedAssessmentMetric = { marks: number; outOf: number; percentage: number };
-type CombinedAssessmentData = {
-  columns: { id: string; label: string }[];
-  values: Map<string, Record<string, CombinedAssessmentMetric>>;
-};
-
-const EMPTY_COMBINED_ASSESSMENT_DATA: CombinedAssessmentData = { columns: [], values: new Map() };
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const isUuid = (value: unknown): value is string => typeof value === 'string' && UUID_PATTERN.test(value);
+import { EMPTY_COMBINED_ASSESSMENT_DATA, fetchCombinedAssessmentData, isUuid, type CombinedAssessmentData } from '@/lib/combined-assessment';
 
 function isPublishedResultRow(row: any): boolean {
   return String(row?.status || '').toLowerCase() === 'published' && Boolean(row?.published_at);
@@ -102,72 +79,6 @@ async function fetchComparisonReadyAssessmentIds(schoolId: string, classIds: str
     counts.set(row.exam_id, entry);
   });
   return new Set([...counts.entries()].filter(([, value]) => value.total > 0 && value.ready === value.total).map(([id]) => id));
-}
-
-async function fetchCombinedAssessmentData(
-  schoolId: string,
-  exam: any,
-  termId: string,
-  classIds: string[],
-): Promise<CombinedAssessmentData> {
-  const safeClassIds = classIds.filter(isUuid);
-  if (!isUuid(schoolId) || !isUuid(exam?.id) || exam.type !== 'combined' || !isUuid(termId) || !safeClassIds.length) {
-    return EMPTY_COMBINED_ASSESSMENT_DATA;
-  }
-  const { data: components, error: componentError } = await supabaseUntyped
-    .from('school_exam_components')
-    // school_exam_components has both combined_exam_id and source_exam_id
-    // foreign keys to school_exams; embedding school_exams is ambiguous.
-    .select('source_exam_id, weight, component_order')
-    .eq('school_id', schoolId)
-    .eq('combined_exam_id', exam.id)
-    .order('component_order', { ascending: true });
-  if (componentError) throw componentError;
-  const sourceIds = (components || []).map((component: any) => component.source_exam_id).filter(isUuid);
-  if (!sourceIds.length) return EMPTY_COMBINED_ASSESSMENT_DATA;
-  const { data: sourceExams, error: sourceExamError } = await supabaseUntyped
-    .from('school_exams')
-    .select('id, name')
-    .eq('school_id', schoolId)
-    .in('id', sourceIds);
-  if (sourceExamError) throw sourceExamError;
-  const sourceExamNames = new Map((sourceExams || []).map((source: any) => [source.id, source.name]));
-  const rows = await fetchAllRows((from, to) => supabaseUntyped
-    .from('results')
-    .select('student_id, exam_id, percentage, marks, out_of, subjects(name)')
-    .eq('school_id', schoolId)
-    .eq('term_id', termId)
-    .in('class_id', safeClassIds)
-    .in('exam_id', sourceIds)
-    .range(from, to));
-  const values = new Map<string, Record<string, CombinedAssessmentMetric>>();
-  rows.forEach((row: any) => {
-    const subject = normalizeLearningAreaName(row.subjects?.name || '');
-    if (!row.student_id || !subject) return;
-    const outOf = Number(row.out_of) > 0 ? Number(row.out_of) : 100;
-    const marks = row.marks != null
-      ? Number(row.marks)
-      : Number(row.percentage || 0) * outOf / 100;
-    const key = `${row.student_id}|${subject}`;
-    const examId = String(row.exam_id);
-    const previous = values.get(key)?.[examId];
-    const combinedMarks = (previous?.marks || 0) + marks;
-    const combinedOutOf = (previous?.outOf || 0) + outOf;
-    values.set(key, {
-      ...(values.get(key) || {}),
-      [examId]: {
-        marks: combinedMarks,
-        outOf: combinedOutOf,
-        percentage: combinedOutOf > 0 ? combinedMarks / combinedOutOf * 100 : 0,
-      },
-    });
-  });
-  const columns = (components || []).map((component: any) => ({
-    id: String(component.source_exam_id),
-    // Weighting still drives the combined mark, but it is never printed on a report card.
-    label: sourceExamNames.get(component.source_exam_id) || 'Assessment',
-  }));
-  return { columns, values };
 }
 
 function sortSubjects(subjects: string[]) {
@@ -1959,7 +1870,7 @@ export default function SchoolAdminResults({ scope = 'school' }: { scope?: Resul
       await renderSharedReportCard({
         doc, schoolInfo, signatures, classData: classObj, band,
         learner: { name: studentFullName, photoUrl: targetSummary.student?.photo_url, admissionNumber: targetSummary.student?.admission_number || s?.admission_number || 'N/A', classLabel: streamLabel(classObj), termName: termObj?.name || '', academicYear: termObj?.academic_year || '', positionLabel: studentPosition, assessmentLabel: cardAssessment, assessmentNumber: targetSummary.student?.assessment_number || s?.assessment_number || null },
-        rows: studentResultsForTable, average: targetSummary.avgPct, totalPoints: targetSummary.totalPoints, streamPosition: directStreamPosition, rankingDetails, trendData, aiComment, showOverallPositions: showOverallReportPositions, hideMarks: POINTS_ONLY_SUMMARY,
+        rows: studentResultsForTable, average: targetSummary.avgPct, totalPoints: targetSummary.totalPoints, streamPosition: directStreamPosition, summaryPositionLabel: `${classPosition || '—'}/${rankInfo.classTotalByStudent.get(studentId) || gradeSummaries.length}`, rankingDetails, trendData, aiComment, showOverallPositions: showOverallReportPositions, hideMarks: POINTS_ONLY_SUMMARY,
         previousComparison: { showDeviation: hasComparison, assessmentColumns: reportCombinedAssessmentData.columns },
         studentInfoOptions: { hideMarks: POINTS_ONLY_SUMMARY, classPosition: `${classPosition || '—'}/${rankInfo.classTotalByStudent.get(studentId) || gradeSummaries.length}`, streamPosition: directStreamPosition, totalMarks: totals.marks, totalPoints: totals.points, showPoints: totals.showPoints, overallDeviation: examDeviation, pathway: targetSummary.student?.pathway, track: targetSummary.student?.track, overallGrade: 'subLevel' in overallGrade ? overallGrade.subLevel : overallGrade.grade, showPathway: usesSevenSubjectRanking(classObj), is844: is844Curriculum(classObj), showOverallPositions: showOverallReportPositions },
       });
@@ -2053,11 +1964,6 @@ export default function SchoolAdminResults({ scope = 'school' }: { scope?: Resul
         if (addedFirstPage) mainDoc.addPage();
         addedFirstPage = true;
 
-        await drawReportHeader(mainDoc, { ...schoolInfo, report_class: streamLabel(classObj), report_term: termObj?.name, report_assessment: assessmentLabel, report_year: termObj?.academic_year }, {
-          name: studentFullName,
-          photoUrl: s.student?.photo_url,
-        });
-        
         const cardAssessment = s.examName || assessmentLabel || '';
         const studentPosition = `${s.position}${s.position === 1 ? 'st' : s.position === 2 ? 'nd' : s.position === 3 ? 'rd' : 'th'} out of ${totalStudents}`;
         const classPosition = rankInfo.classPositionByStudent.get(s.studentId) || s.position || null;
@@ -2070,35 +1976,15 @@ export default function SchoolAdminResults({ scope = 'school' }: { scope?: Resul
         const totals = reportCardTotals(studentResultsForTable, s.totalPoints, classObj, rankingDetails);
         const examDeviation = formatExamDeviation(studentResultsForTable, previousRows, previousExamComparison?.exam?.name);
         const overallGrade = calculateGradeForClass(s.avgPct, classObj);
-        drawStudentInfo(
-          mainDoc,
-          studentFullName,
-          s.student?.admission_number || 'N/A',
-          streamLabel(classObj),
-          termObj?.name || '',
-          termObj?.academic_year || '',
-          studentPosition,
-          48,
-          cardAssessment,
-          s.student?.assessment_number || undefined,
-          { classPosition: `${classPosition || '—'}/${rankInfo.classTotalByStudent.get(s.studentId) || rankInfo.classTotal}`, streamPosition: bulkStreamPosition, totalMarks: totals.marks, totalPoints: totals.points, showPoints: totals.showPoints, overallDeviation: examDeviation, pathway: s.student?.pathway, track: s.student?.track, overallGrade: 'subLevel' in overallGrade ? overallGrade.subLevel : overallGrade.grade, showPathway: usesSevenSubjectRanking(classObj), is844: is844Curriculum(classObj), showOverallPositions: showOverallReportPositions }
-        );
-
-        const qrOptions = { assessmentNumber: s.student?.assessment_number };
-        const commentBottomY = getReportCardCommentBottomY(mainDoc, schoolInfo, qrOptions);
         const hasComparison = Boolean(previousExamComparison?.results?.length);
-        let currentY = drawResultsTable(mainDoc, studentResultsForTable, classObj, cardAssessment ? 75 : 69, { hideMarks: POINTS_ONLY_SUMMARY, showStreamPosition: streamClasses.length > 1, showDeviation: hasComparison, assessmentColumns: reportCombinedAssessmentData.columns, rankingDetails });
-
-        if (band === 'junior') currentY = drawPathwayPerformance(mainDoc, studentResultsForTable, currentY + 4);
-
-        currentY = drawSummaryBox(mainDoc, studentResultsForTable, s.avgPct, s.totalPoints, `${classPosition}/${rankInfo.classTotalByStudent.get(s.studentId) || rankInfo.classTotal}`, classObj, currentY + 4, bulkStreamPosition, rankingDetails, showOverallReportPositions, POINTS_ONLY_SUMMARY);
-
-        currentY = drawOverallDeviation(mainDoc, s.totalPct, prevAvg === null || prevAvg === undefined ? null : prevAvg * studentResultsForTable.length, currentY);
         const studentTrend = studentTrends[s.studentId] || [];
-        if (studentTrend.length >= 1 && canFitReportCardOptionalSection(mainDoc, currentY + 2, 32, aiComment, schoolInfo, qrOptions)) currentY = drawTrendGraph(mainDoc, studentTrend, 14, currentY + 2, 182, 28, band) + 2;
-        currentY = drawAIComment(mainDoc, aiComment, currentY + 2, { bottomY: commentBottomY });
-        await addSignaturesToPDF(mainDoc, signatures, currentY + 2, schoolInfo, qrOptions);
-        drawReportFooter(mainDoc);
+        await renderSharedReportCard({
+          doc: mainDoc, schoolInfo, signatures, classData: classObj, band,
+          learner: { name: studentFullName, photoUrl: s.student?.photo_url, admissionNumber: s.student?.admission_number || 'N/A', classLabel: streamLabel(classObj), termName: termObj?.name || '', academicYear: termObj?.academic_year || '', positionLabel: studentPosition, assessmentLabel: cardAssessment, assessmentNumber: s.student?.assessment_number || null },
+          rows: studentResultsForTable, average: s.avgPct, totalPoints: s.totalPoints, streamPosition: bulkStreamPosition, summaryPositionLabel: `${classPosition || '—'}/${rankInfo.classTotalByStudent.get(s.studentId) || rankInfo.classTotal}`, rankingDetails, trendData: studentTrend, aiComment, showOverallPositions: showOverallReportPositions, hideMarks: POINTS_ONLY_SUMMARY,
+          previousComparison: { showDeviation: hasComparison, assessmentColumns: reportCombinedAssessmentData.columns },
+          studentInfoOptions: { classPosition: `${classPosition || '—'}/${rankInfo.classTotalByStudent.get(s.studentId) || rankInfo.classTotal}`, streamPosition: bulkStreamPosition, totalMarks: totals.marks, totalPoints: totals.points, showPoints: totals.showPoints, overallDeviation: examDeviation, pathway: s.student?.pathway, track: s.student?.track, overallGrade: 'subLevel' in overallGrade ? overallGrade.subLevel : overallGrade.grade, showPathway: usesSevenSubjectRanking(classObj), is844: is844Curriculum(classObj), showOverallPositions: showOverallReportPositions },
+        });
 
         // Yield to browser between learners to prevent freeze
         await new Promise(resolve => setTimeout(resolve, 0));
@@ -2728,7 +2614,6 @@ export default function SchoolAdminResults({ scope = 'school' }: { scope?: Resul
         }));
         const aiComment = generateUniqueAIComment(studentFullName, s.avgPct, deviation, bestSubject, weakestSubject, showOverallReportPositions ? s.position : null, totalStudents, isNew, classObj, allSubjectResults);
         if (addedFirst) mainDoc.addPage(); addedFirst = true;
-        await drawReportHeader(mainDoc, schoolInfo, { name: studentFullName, photoUrl: s.student?.photo_url });
         const cardAssessment = s.examName || assessmentLabel || '';
         const studentPosition = `${ordinal(s.streamPosition || 0)} out of ${s.streamTotal || 0}`;
         const classPosition = s.classPosition ? `${s.classPosition}${s.classPosition === 1 ? 'st' : s.classPosition === 2 ? 'nd' : s.classPosition === 3 ? 'rd' : 'th'} out of ${s.classTotal}` : 'N/A';
@@ -2738,19 +2623,15 @@ export default function SchoolAdminResults({ scope = 'school' }: { scope?: Resul
         const totals = reportCardTotals(studentResultsForTable, s.totalPoints, classObj, rankingDetails);
         const examDeviation = formatExamDeviation(studentResultsForTable, previousRows, previousExamComparison?.exam?.name);
         const overallGrade = calculateGradeForClass(s.avgPct, classObj);
-        drawStudentInfo(mainDoc, studentFullName, s.student?.admission_number || 'N/A', streamLabel(classObj), termObj?.name || '', termObj?.academic_year || '', studentPosition, 48, cardAssessment, s.student?.assessment_number || undefined, { hideMarks: POINTS_ONLY_SUMMARY, classPosition, streamPosition: studentPosition, totalMarks: totals.marks, totalPoints: totals.points, showPoints: totals.showPoints, overallDeviation: examDeviation, pathway: s.student?.pathway, track: s.student?.track, overallGrade: 'subLevel' in overallGrade ? overallGrade.subLevel : overallGrade.grade, showPathway: usesSevenSubjectRanking(classObj), is844: is844Curriculum(classObj), showOverallPositions: showOverallReportPositions });
-        const qrOptions = { assessmentNumber: s.student?.assessment_number };
-        const commentBottomY = getReportCardCommentBottomY(mainDoc, schoolInfo, qrOptions);
         const hasComparison = Boolean(previousExamComparison?.results?.length);
-        let currentY = drawResultsTable(mainDoc, studentResultsForTable, classObj, cardAssessment ? 75 : 69, { hideMarks: POINTS_ONLY_SUMMARY, showDeviation: hasComparison, assessmentColumns: reportCombinedAssessmentData.columns, rankingDetails });
-        if (band === 'junior') currentY = drawPathwayPerformance(mainDoc, studentResultsForTable, currentY + 4);
-        currentY = drawSummaryBox(mainDoc, studentResultsForTable, s.avgPct, s.totalPoints, `${s.position}/${s.pathwayTotal || totalStudents}`, classObj, currentY + 4, studentPosition, rankingDetails, showOverallReportPositions, POINTS_ONLY_SUMMARY);
-        currentY = drawDeviation(mainDoc, deviation, prevAvg, null, currentY);
         const studentTrend = studentTrends[s.studentId] || [];
-        if (studentTrend.length >= 1 && canFitReportCardOptionalSection(mainDoc, currentY + 2, 32, aiComment, schoolInfo, qrOptions)) currentY = drawTrendGraph(mainDoc, studentTrend, 14, currentY + 2, 182, 28, band) + 2;
-        currentY = drawAIComment(mainDoc, aiComment, currentY + 2, { bottomY: commentBottomY });
-        await addSignaturesToPDF(mainDoc, sigById[classObj.id] || { principal_signature_url: principalSignatureUrl, teacher_signature_url: null }, currentY + 2, schoolInfo, qrOptions);
-        drawReportFooter(mainDoc);
+        await renderSharedReportCard({
+          doc: mainDoc, schoolInfo, signatures: sigById[classObj.id] || { principal_signature_url: principalSignatureUrl, teacher_signature_url: null }, classData: classObj, band,
+          learner: { name: studentFullName, photoUrl: s.student?.photo_url, admissionNumber: s.student?.admission_number || 'N/A', classLabel: streamLabel(classObj), termName: termObj?.name || '', academicYear: termObj?.academic_year || '', positionLabel: studentPosition, assessmentLabel: cardAssessment, assessmentNumber: s.student?.assessment_number || null },
+          rows: studentResultsForTable, average: s.avgPct, totalPoints: s.totalPoints, streamPosition: studentPosition, summaryPositionLabel: `${s.position}/${s.pathwayTotal || totalStudents}`, rankingDetails, trendData: studentTrend, aiComment, showOverallPositions: showOverallReportPositions, hideMarks: POINTS_ONLY_SUMMARY,
+          previousComparison: { showDeviation: hasComparison, assessmentColumns: reportCombinedAssessmentData.columns },
+          studentInfoOptions: { hideMarks: POINTS_ONLY_SUMMARY, classPosition, streamPosition: studentPosition, totalMarks: totals.marks, totalPoints: totals.points, showPoints: totals.showPoints, overallDeviation: examDeviation, pathway: s.student?.pathway, track: s.student?.track, overallGrade: 'subLevel' in overallGrade ? overallGrade.subLevel : overallGrade.grade, showPathway: usesSevenSubjectRanking(classObj), is844: is844Curriculum(classObj), showOverallPositions: showOverallReportPositions },
+        });
         await new Promise((res) => setTimeout(res, 0));
       }
       const filename = `bulk_report_cards_${seedClassObj.name || 'grade'}_all_streams_${termObj?.name || 'Term'}_${termObj?.academic_year || ''}.pdf`.replace(/\s+/g, '_');

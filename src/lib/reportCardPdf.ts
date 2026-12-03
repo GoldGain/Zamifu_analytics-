@@ -193,6 +193,7 @@ export interface SharedReportCardRenderInput {
   average: number;
   totalPoints?: number | null;
   streamPosition?: string;
+  summaryPositionLabel?: string;
   rankingDetails?: { subjects: string[]; totalMarks: number; totalPoints: number };
   trendData: { term: string; avg: number }[];
   aiComment: string;
@@ -215,7 +216,7 @@ export async function renderSharedReportCard(input: SharedReportCardRenderInput)
   const commentBottomY = getReportCardCommentBottomY(doc, schoolInfo, qrOptions);
   let currentY = drawResultsTable(doc, rows, classData, learner.assessmentLabel ? 75 : 69, { hideMarks: input.hideMarks, showStreamPosition: Boolean(input.streamPosition), showDeviation: Boolean(previousComparison?.showDeviation), assessmentColumns: previousComparison?.assessmentColumns, rankingDetails });
   if (band === 'junior') currentY = drawPathwayPerformance(doc, rows, currentY + 4);
-  currentY = drawSummaryBox(doc, rows, input.average, input.totalPoints ?? null, learner.positionLabel, classData, currentY + 4, input.streamPosition, rankingDetails, input.showOverallPositions, input.hideMarks);
+  currentY = drawSummaryBox(doc, rows, input.average, input.totalPoints ?? null, input.summaryPositionLabel || learner.positionLabel, classData, currentY + 4, input.streamPosition, rankingDetails, input.showOverallPositions, input.hideMarks);
   if (trendData.length >= 1 && canFitReportCardOptionalSection(doc, currentY + 3, 32, aiComment, schoolInfo, qrOptions)) currentY = drawTrendGraph(doc, trendData, 14, currentY + 3, 182, 28, band) + 2;
   currentY = drawAIComment(doc, aiComment, currentY + 2, { bottomY: commentBottomY });
   await addSignaturesToPDF(doc, signatures, currentY + 2, schoolInfo, qrOptions);
