@@ -56,6 +56,7 @@ const EXAM_TYPES = [
   'Opener',
   'Mid Term',
   'End Term',
+  'KJSEA',
   'CAT',
   'Mock',
   'Pre-Mock',

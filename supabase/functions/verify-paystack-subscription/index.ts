@@ -16,6 +16,18 @@ const activeLearnerCount = async (admin: ReturnType<typeof createClient>, school
   return Number(count || 0);
 };
 
+async function notifySubscriptionPayment(admin: ReturnType<typeof createClient>, school: any, profile: any, amount: number, reference: string, alreadyProcessed: boolean) {
+  if (alreadyProcessed) return;
+  const { data: contacts } = await admin.from("profiles").select("email,phone,first_name").eq("school_id", school.id).in("role", ["school_admin", "bursar"]).limit(5);
+  const contact = (contacts || []).find((row: any) => row.email || row.phone) || profile;
+  const jobs: Promise<unknown>[] = [];
+  const resendKey = Deno.env.get("RESEND_API_KEY") || "";
+  if (resendKey && contact?.email) jobs.push(fetch("https://api.resend.com/emails", { method: "POST", headers: { Authorization: `Bearer ${resendKey}`, "Content-Type": "application/json" }, body: JSON.stringify({ from: Deno.env.get("RESEND_FROM_EMAIL") || "Zamifu Analytics <notifications@zamifu.company>", to: [contact.email], subject: "Payment Successful — Subscription Activated", html: `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#172033"><h2>Congratulations and welcome to Zamifu Analytics!</h2><p>Your subscription for <strong>${school.name}</strong> is active.</p><p>Receipt: KES ${Number(amount).toLocaleString("en-KE")} · Reference: ${reference}</p><p>Your school portal is now unlocked. Thank you for choosing Zamifu.</p></div>` }) }));
+  const olympusToken = Deno.env.get("OLYMPUS_API_TOKEN") || "";
+  if (olympusToken && contact?.phone) jobs.push(fetch("https://sms.ots.co.ke/api/v3/sms/send", { method: "POST", headers: { Authorization: `Bearer ${olympusToken}`, "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ recipient: String(contact.phone).trim().replace(/\s/g, "").replace(/^0/, "254").replace(/^\+/, ""), sender_id: Deno.env.get("OLYMPUS_SENDER_ID") || "ZAMIFU", type: "plain", message: `Congratulations! Welcome to Zamifu Analytics. Payment of KES ${amount} was successful. ${school.name} portal is now unlocked. Ref: ${reference}` }) }));
+  await Promise.allSettled(jobs);
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -71,6 +83,7 @@ Deno.serve(async (req: Request) => {
       console.error("Verified Paystack payment activation failed", activationError.message);
       return json({ error: "Payment was verified but subscription activation failed. Support must review this reference." }, 500);
     }
+    await notifySubscriptionPayment(admin, school, profile, expectedAmountKsh, reference, Boolean(activation?.already_processed));
     return json({ ok: true, reference, learnerCount, amountKsh: expectedAmountKsh, billingPeriod: period, subscription: activation });
   } catch (error) {
     console.error("Paystack verification error", error instanceof Error ? error.message : "unknown error");

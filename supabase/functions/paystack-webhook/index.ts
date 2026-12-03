@@ -48,6 +48,27 @@ function customField(metadata: Transaction["metadata"], name: string): string {
   return trimmed(fields.find((field) => trimmed(field.variable_name) === name)?.value);
 }
 
+const htmlEscape = (value: unknown) => String(value ?? "").replace(/[&<>"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", """: "&quot;" }[character] || character));
+const normalizePhone = (value: string) => value.trim().replace(/\s/g, "").replace(/^0/, "254").replace(/^\+/, "");
+
+async function sendPaymentConfirmations(supabaseUrl: string, serviceRoleKey: string, schoolId: string, schoolName: string, amountKsh: number, reference: string, paidEmail: string) {
+  const headers = { apikey: serviceRoleKey, Authorization: `Bearer ${serviceRoleKey}` };
+  const response = await fetch(`${supabaseUrl}/rest/v1/profiles?school_id=eq.${encodeURIComponent(schoolId)}&role=in.(school_admin,school_bursar)&select=email,phone,first_name&limit=5`, { headers });
+  const contacts = await response.json().catch(() => []);
+  const contact = Array.isArray(contacts) ? contacts.find((row: any) => row.email || row.phone) : null;
+  const email = contact?.email || paidEmail;
+  const phone = contact?.phone;
+  const safeName = htmlEscape(schoolName || "your school");
+  const safeReference = htmlEscape(reference);
+  const amount = Number(amountKsh).toLocaleString("en-KE");
+  const jobs: Promise<unknown>[] = [];
+  const resendKey = Deno.env.get("RESEND_API_KEY") || "";
+  if (resendKey && email) jobs.push(fetch("https://api.resend.com/emails", { method: "POST", headers: { Authorization: `Bearer ${resendKey}`, "Content-Type": "application/json" }, body: JSON.stringify({ from: Deno.env.get("RESEND_FROM_EMAIL") || "Zamifu Analytics <notifications@zamifu.company>", to: [email], subject: "Payment Successful — Subscription Activated", html: `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#172033"><h2>Congratulations and welcome to Zamifu Analytics!</h2><p>Your subscription for <strong>${safeName}</strong> has been activated successfully.</p><p><strong>Payment receipt</strong><br>Amount: KES ${amount}<br>Reference: ${safeReference}</p><p>Your school portal is now unlocked. Thank you for choosing Zamifu.</p></div>` }) }));
+  const olympusToken = Deno.env.get("OLYMPUS_API_TOKEN") || "";
+  if (olympusToken && phone) jobs.push(fetch("https://sms.ots.co.ke/api/v3/sms/send", { method: "POST", headers: { Authorization: `Bearer ${olympusToken}`, "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ recipient: normalizePhone(phone), sender_id: Deno.env.get("OLYMPUS_SENDER_ID") || "ZAMIFU", type: "plain", message: `Congratulations! Welcome to Zamifu Analytics. Payment of KES ${amount} for ${schoolName} was successful. Your school portal is now unlocked. Ref: ${reference}` }) }));
+  await Promise.allSettled(jobs);
+}
+
 Deno.serve(async (request: Request) => {
   if (request.method === "OPTIONS") return new Response(null, { status: 204 });
   if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -110,7 +131,7 @@ Deno.serve(async (request: Request) => {
   // verification does, so a crafted checkout cannot buy a term for less.
   if (problems.length === 0) {
     const serviceHeaders = { apikey: serviceRoleKey, Authorization: `Bearer ${serviceRoleKey}` };
-    const fields = "id,billing_learner_count,fee_per_learner_per_term,fee_per_learner_per_year";
+    const fields = "id,name,billing_learner_count,fee_per_learner_per_term,fee_per_learner_per_year";
     const schoolResponse = await fetch(`${supabaseUrl}/rest/v1/schools?id=eq.${encodeURIComponent(schoolId)}&select=${fields}`, { headers: serviceHeaders });
     const schools = await schoolResponse.json().catch(() => null);
     const school = Array.isArray(schools) ? schools[0] : null;
@@ -167,6 +188,9 @@ Deno.serve(async (request: Request) => {
     return json({ error: "Subscription activation failed." }, 500);
   }
 
+  if (!result?.already_processed) {
+    await sendPaymentConfirmations(supabaseUrl, serviceRoleKey, schoolId, String((school as any)?.name || "your school"), amountKsh, reference, transaction.customer?.email || "").catch((error) => console.error("Payment confirmation delivery failed", error));
+  }
   console.log("Paystack webhook activated school subscription", reference, schoolId);
   return json({ ok: true, reference, subscription: result });
 });

@@ -19,8 +19,8 @@ import { downloadFinancePdf } from '@/lib/schoolFinancePdf';
 type FinanceMode = 'bursar' | 'admin';
 type PeriodMode = 'month' | 'term';
 type TermOption = { id: string; name: string; start_date: string; end_date: string; academic_year: string; is_current: boolean };
-type FormValues = { date: string; category: string; description: string; amount: string; payment_method: string };
-const EMPTY_FORM: FormValues = { date: new Date().toLocaleDateString('en-CA'), category: '', description: '', amount: '', payment_method: 'cash' };
+type FormValues = { date: string; category: string; customCategory: string; description: string; amount: string; payment_method: string };
+const EMPTY_FORM: FormValues = { date: new Date().toLocaleDateString('en-CA'), category: '', customCategory: '', description: '', amount: '', payment_method: 'cash' };
 const LABELS: Record<FinanceType, string> = { income: 'Income', expenditure: 'Expenditure' };
 const titleCase = (value: string) => value.replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 const monthCaption = (month: string) => {
@@ -143,7 +143,8 @@ export default function FinancePage({ mode }: { mode: FinanceMode }) {
   const openEdit = (record: SchoolFinanceRecord) => {
     setTab(record.type);
     setEditing(record);
-    setForm({ date: record.date.slice(0, 10), category: record.category, description: record.description, amount: String(record.amount), payment_method: record.payment_method });
+    const options = record.type === 'income' ? INCOME_SOURCES : EXPENDITURE_CATEGORIES;
+    setForm({ date: record.date.slice(0, 10), category: options.includes(record.category as never) ? record.category : 'Other', customCategory: options.includes(record.category as never) ? '' : record.category, description: record.description, amount: String(record.amount), payment_method: record.payment_method });
   };
 
   const saveRecord = async (event: FormEvent<HTMLFormElement>) => {
@@ -154,14 +155,15 @@ export default function FinancePage({ mode }: { mode: FinanceMode }) {
       toast.error('Enter an amount greater than zero.');
       return;
     }
-    if (!form.category.trim() || !form.description.trim() || !form.date) {
+    const savedCategory = form.category === 'Other' ? form.customCategory.trim() : form.category.trim();
+    if (!savedCategory || !form.description.trim() || !form.date) {
       toast.error('Complete each required field before saving.');
       return;
     }
     setSaving(true);
     const payload = {
       type: tab,
-      category: form.category,
+      category: savedCategory,
       description: form.description.trim(),
       amount: numericAmount,
       date: form.date,
@@ -324,7 +326,7 @@ export default function FinancePage({ mode }: { mode: FinanceMode }) {
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="text-sm font-medium text-slate-700">Date<input required type="date" value={form.date} onChange={(event) => setForm((previous) => ({ ...previous, date: event.target.value }))} className="mt-1.5 block min-h-11 w-full rounded-xl border border-slate-200 px-3 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100" /></label>
-            <label className="text-sm font-medium text-slate-700">{tab === 'income' ? 'Source' : 'Category'}<select required value={form.category} onChange={(event) => setForm((previous) => ({ ...previous, category: event.target.value }))} className="mt-1.5 block min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100">{categoryOptions.map((option) => <option key={option} value={option}>{option}</option>)}</select></label>
+            <label className="text-sm font-medium text-slate-700">{tab === 'income' ? 'Source' : 'Category'}<select required value={form.category} onChange={(event) => setForm((previous) => ({ ...previous, category: event.target.value, customCategory: event.target.value === 'Other' ? previous.customCategory : '' }))} className="mt-1.5 block min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100">{categoryOptions.map((option) => <option key={option} value={option}>{option}</option>)}</select>{form.category === 'Other' && <input required maxLength={100} value={form.customCategory} onChange={(event) => setForm((previous) => ({ ...previous, customCategory: event.target.value }))} placeholder={tab === 'income' ? 'e.g. Church Donation' : 'e.g. Water Bill'} className="mt-2 block min-h-11 w-full rounded-xl border border-blue-200 px-3 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100" aria-label={`Custom ${tab === 'income' ? 'income source' : 'expenditure category'}`} />}</label>
             <label className="text-sm font-medium text-slate-700 sm:col-span-2">Description<input required maxLength={240} value={form.description} onChange={(event) => setForm((previous) => ({ ...previous, description: event.target.value }))} placeholder={tab === 'income' ? 'What was received?' : 'What was purchased or paid for?'} className="mt-1.5 block min-h-11 w-full rounded-xl border border-slate-200 px-3 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100" /></label>
             <label className="text-sm font-medium text-slate-700">Amount (KES)<input required type="number" min="0.01" step="0.01" value={form.amount} onChange={(event) => setForm((previous) => ({ ...previous, amount: event.target.value }))} placeholder="0.00" className="mt-1.5 block min-h-11 w-full rounded-xl border border-slate-200 px-3 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100" /></label>
             <label className="text-sm font-medium text-slate-700">Payment Method<select required value={form.payment_method} onChange={(event) => setForm((previous) => ({ ...previous, payment_method: event.target.value }))} className="mt-1.5 block min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100">{FINANCE_PAYMENT_METHODS.map((method) => <option key={method.value} value={method.value}>{method.label}</option>)}</select></label>

@@ -326,7 +326,7 @@ export default function StudentReportCard() {
         showOverallPositions ? position : null, totalStudents || 0, isNew, classDataForGrading, subjectScores
       );
 
-      await drawReportHeader(doc, schoolInfo, {
+      await drawReportHeader(doc, { ...schoolInfo, report_class: formatClassStream(classDataForGrading), report_term: term?.name, report_year: term?.academic_year, report_assessment: results[0]?.school_exams?.name }, {
         name: studentFullName,
         photoUrl: student.photo_url || null,
       });
@@ -347,19 +347,15 @@ export default function StudentReportCard() {
 
       const qrOptions = { assessmentNumber: student.assessment_number };
       const commentBottomY = getReportCardCommentBottomY(doc, schoolInfo, qrOptions);
-      let tableEndY = drawResultsTable(doc, results, classDataForGrading, usesSevenSubjectRanking(classDataForGrading) ? 76 : 70, { hideMarks: (results[0]?.school_exams as any)?.result_input_type === 'points', showDeviation: previousAvg !== null, rankingDetails });
-      if (band === 'junior') tableEndY = drawPathwayPerformance(doc, results, tableEndY + 4) + 6;
-      const summaryEndY = drawSummaryBox(doc, results, avgPercentage, totalPoints, positionStr, classDataForGrading, tableEndY + 10, undefined, rankingDetails, showOverallPositions, (results[0]?.school_exams as any)?.result_input_type === 'points');
-      const devEndY = drawDeviation(doc, deviation, previousAvg, null, summaryEndY);
+      let tableEndY = drawResultsTable(doc, results, classDataForGrading, results[0]?.school_exams?.name ? 75 : 69, { hideMarks: (results[0]?.school_exams as any)?.result_input_type === 'points', showDeviation: previousAvg !== null, rankingDetails });
+      if (band === 'junior') tableEndY = drawPathwayPerformance(doc, results, tableEndY + 4);
+      const summaryEndY = drawSummaryBox(doc, results, avgPercentage, totalPoints, positionStr, classDataForGrading, tableEndY + 4, undefined, rankingDetails, showOverallPositions, (results[0]?.school_exams as any)?.result_input_type === 'points');
+      const devEndY = drawDeviation(doc, deviation, null, null, summaryEndY);
       let trendEndY = devEndY;
-      if (trendData.length >= 2 && canFitReportCardOptionalSection(doc, devEndY, 38, aiComment, schoolInfo, qrOptions)) {
-        trendEndY = drawTrendGraph(doc, trendData, 14, devEndY, 182, 34, band) + 2;
+      if (trendData.length >= 1 && canFitReportCardOptionalSection(doc, devEndY + 3, 32, aiComment, schoolInfo, qrOptions)) {
+        trendEndY = drawTrendGraph(doc, trendData, 14, devEndY + 3, 182, 28, band) + 2;
       }
-      const myBestSubjects = classBestList.filter(b => b.studentId === student.id);
-      const achievementEndY = myBestSubjects.length > 0 && canFitReportCardOptionalSection(doc, trendEndY, 20, aiComment, schoolInfo, qrOptions)
-        ? drawAchievements(doc, myBestSubjects, trendEndY)
-        : trendEndY;
-      const commentEndY = drawAIComment(doc, aiComment, achievementEndY, { bottomY: commentBottomY });
+      const commentEndY = drawAIComment(doc, aiComment, trendEndY + 2, { bottomY: commentBottomY });
       await addSignaturesToPDF(doc, signatures, commentEndY, schoolInfo, qrOptions);
 
       // Footer anchored to the bottom of the last page (never pushes content down)
