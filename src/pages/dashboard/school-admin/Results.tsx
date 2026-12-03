@@ -1034,19 +1034,43 @@ export default function SchoolAdminResults({ scope = 'school' }: { scope?: Resul
     // PostgREST caps one response at 1000 rows. A class x term x assessment
     // result set exceeds that at this school, so an unpaged read silently
     // truncated the class and every ranking built from it was wrong.
-    return fetchAllRows((from, to) => {
+    const buildQuery = (from: number, to: number, withStudentJoin: boolean) => {
       let query = supabaseUntyped
         .from('results')
-        .select('id, school_id, student_id, class_id, subject_id, term_id, exam_id, marks, out_of, percentage, converted_marks, cbc_grade, cbc_sublevel, cbc_points, grade_844, status, created_at, published_at, students!inner(is_active, status, id, first_name, last_name, admission_number, assessment_number, photo_url, gender), subjects(name), classes(name, curriculum, grade_level, level, stream, stream_name), school_exams(name, type)').or('is_active.eq.true,is_active.is.null,status.eq.graduated', { foreignTable: 'students' })
+        .select(withStudentJoin
+          ? 'id, school_id, student_id, class_id, subject_id, term_id, exam_id, marks, out_of, percentage, converted_marks, cbc_grade, cbc_sublevel, cbc_points, grade_844, status, created_at, published_at, students!inner(is_active, status, id, first_name, last_name, admission_number, assessment_number, photo_url, gender), subjects(name), classes(name, curriculum, grade_level, level, stream, stream_name), school_exams(name, type)'
+          : 'id, school_id, student_id, class_id, subject_id, term_id, exam_id, marks, out_of, percentage, converted_marks, cbc_grade, cbc_sublevel, cbc_points, grade_844, status, created_at, published_at, subjects(name), classes(name, curriculum, grade_level, level, stream, stream_name), school_exams(name, type)')
         .eq('class_id', effectiveClassId)
         .eq('term_id', selectedTerm)
         .eq('school_id', user?.schoolId)
         .order('created_at')
         .order('id')
         .range(from, to);
+      if (withStudentJoin) query = query.or('is_active.eq.true,is_active.is.null,status.eq.graduated', { foreignTable: 'students' });
       if (selectedExam) query = query.eq('exam_id', selectedExam);
       return query;
-    });
+    };
+
+    const activeRows = await fetchAllRows((from, to) => buildQuery(from, to, true));
+    if (activeRows.length > 0) return activeRows;
+
+    // Some older student rows have legacy status/is_active values or a missing
+    // embedded relation. Do not make an otherwise valid class report appear
+    // empty: keep all security scope filters, then attach the roster explicitly.
+    const fallbackRows = await fetchAllRows((from, to) => buildQuery(from, to, false));
+    if (!fallbackRows.length) return fallbackRows;
+    const studentIds = Array.from(new Set(fallbackRows.map((row: any) => row.student_id).filter(Boolean)));
+    const roster = await fetchAllRows((from, to) => supabaseUntyped
+      .from('students')
+      .select('id, is_active, status, first_name, last_name, admission_number, assessment_number, photo_url, gender')
+      .eq('school_id', user?.schoolId)
+      .in('id', studentIds)
+      .order('id')
+      .range(from, to));
+    const rosterById = new Map(roster.map((student: any) => [student.id, student]));
+    return fallbackRows
+      .filter((row: any) => rosterById.has(row.student_id))
+      .map((row: any) => ({ ...row, students: rosterById.get(row.student_id) }));
   };
 
   const fetchPreviousTermAverages = async (studentIds: string[], currentTermId: string) => {
