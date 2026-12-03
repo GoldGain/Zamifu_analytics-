@@ -998,6 +998,24 @@ export function drawReportFooter(doc: jsPDF) {
   doc.text('Zamifu Analytics School Management System | Support: zamifu@zamifu.company', 105, pageHeight - 6, { align: 'center' });
 }
 
+function fitReportCardCellValue(doc: jsPDF, value: string, width: number, preferredSize: number): { text: string; size: number } {
+  const minimumSize = pdfFontSize(doc, 5.2);
+  let size = preferredSize;
+  doc.setFontSize(size);
+  if (doc.getTextWidth(value) <= width) return { text: value, size };
+
+  while (size > minimumSize && doc.getTextWidth(value) > width) {
+    size = Math.max(minimumSize, size - 0.25);
+    doc.setFontSize(size);
+  }
+  if (doc.getTextWidth(value) <= width) return { text: value, size };
+
+  let text = value;
+  const ellipsis = '…';
+  while (text.length > 1 && doc.getTextWidth(`${text}${ellipsis}`) > width) text = text.slice(0, -1);
+  return { text: `${text}${ellipsis}`, size };
+}
+
 // ── Draw Student Info ────────────────────────────────────────────────────────
 export function drawStudentInfo(
   doc: jsPDF,
@@ -1045,7 +1063,8 @@ export function drawStudentInfo(
       doc.setDrawColor(130, 180, 190); doc.rect(cursor, rowY, w, 5.8, 'FD');
       doc.setTextColor(colIndex % 2 === 0 ? 26 : 35, colIndex % 2 === 0 ? 55 : 45, colIndex % 2 === 0 ? 90 : 65);
       doc.setFont('helvetica', colIndex % 2 === 0 ? 'bold' : 'normal');
-      doc.text(String(value).slice(0, 35), cursor + 1.3, rowY + 3.8);
+      const cell = fitReportCardCellValue(doc, String(value), w - 2.6, fs);
+      doc.text(cell.text, cursor + 1.3, rowY + 3.8);
       cursor += w;
     });
   });
