@@ -88,10 +88,13 @@ export default function SchoolAdminCurriculumTracker() {
       const { data: gradeRow } = await supabaseUntyped.from('curriculum_grades').select('id').eq('grade_number', grade).maybeSingle();
       const { data: curriculumSubject } = await supabaseUntyped.from('curriculum_subjects').select('id').eq('subject_name', subject?.name).eq('grade_id', gradeRow?.id || '').maybeSingle();
       if (!curriculumSubject?.id) throw new Error('No matching KICD curriculum hierarchy was found for this grade and subject.');
-      const { data: strands } = await supabaseUntyped.from('curriculum_strands').select('id,curriculum_sub_strands(id)').eq('subject_id', curriculumSubject.id).eq('is_current', true).order('strand_order');
-      const subStrands = (strands || []).flatMap((strand: any) => (strand.curriculum_sub_strands || []).map((item: any) => item.id));
+      const { data: strands } = await supabaseUntyped.from('curriculum_strands').select('id,strand_order,curriculum_sub_strands(id,sub_strand_order,is_current)').eq('subject_id', curriculumSubject.id).eq('is_current', true).order('strand_order');
+      const subStrands = (strands || []).flatMap((strand: any) => (strand.curriculum_sub_strands || []).filter((item: any) => item.is_current !== false).sort((a: any, b: any) => (a.sub_strand_order || 0) - (b.sub_strand_order || 0)).map((item: any) => item.id));
       if (!subStrands.length) throw new Error('No current sub-strands found for this learning area.');
-      const rows = subStrands.map((id: string, index: number) => ({ school_id: user.schoolId, class_id: mappingClass, subject_id: mappingSubject, curriculum_sub_strand_id: id, term_id: term.id, term: term.name, target_week: Math.min(20, mappingStartWeek + index), lessons_allocated: null, is_manual: true, created_by: user.id }));
+      const termWeekCount = Math.max(1, currentTermWeek(term, term.end_date));
+      const firstWeek = Math.min(Math.max(1, mappingStartWeek), termWeekCount);
+      const availableWeeks = Array.from({ length: termWeekCount - firstWeek + 1 }, (_, index) => firstWeek + index);
+      const rows = subStrands.map((id: string, index: number) => ({ school_id: user.schoolId, class_id: mappingClass, subject_id: mappingSubject, curriculum_sub_strand_id: id, term_id: term.id, term: term.name, target_week: availableWeeks[Math.min(availableWeeks.length - 1, Math.floor((index / subStrands.length) * availableWeeks.length))], lessons_allocated: null, source_url: 'https://kicd.ac.ke/cbc-materials/curriculum-designs/regular-curriculum-designs/', notes: `Baseline distribution across ${availableWeeks.length} school weeks; adjust individual target weeks for holidays, exams, lesson frequency, or pacing.`, is_manual: true, created_by: user.id }));
       const { error } = await supabaseUntyped.from('curriculum_tracker_plans').upsert(rows, { onConflict: 'school_id,class_id,subject_id,curriculum_sub_strand_id,term_id' });
       if (error) throw error;
       toast.success(`${rows.length} sub-strands mapped to ${term.name}`); await load(true);
