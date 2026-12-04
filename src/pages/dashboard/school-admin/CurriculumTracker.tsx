@@ -7,6 +7,7 @@ import autoTable from 'jspdf-autotable';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabaseUntyped } from '@/lib/supabase/client';
 import { formatClassStream } from '@/lib/class-label';
+import { getClassGradeNumber } from '@/lib/grading';
 import { coverageState, currentTermWeek, formatDate, overdueWeeks, percent, weeksInTerm } from '@/lib/curriculum-tracker';
 
 type Term = { id: string; name: string; start_date: string; end_date: string; academic_year: string; is_current: boolean };
@@ -18,16 +19,7 @@ type Summary = { assignment: Assignment; expected: number; taught: number; pendi
 
 const initials = (teacher: any) => `${teacher?.first_name?.[0] || ''}${teacher?.last_name?.[0] || ''}`.toUpperCase() || 'T';
 
-const resolveGradeNumber = (classRow: any) => {
-  const candidates = [classRow?.grade_level, classRow?.level, classRow?.name];
-  for (const candidate of candidates) {
-    const numeric = Number(candidate);
-    if (Number.isFinite(numeric) && numeric > 0) return numeric;
-    const match = String(candidate || '').match(/(?:grade|class|form|year)\s*[-_]?\s*(\d+)/i) || String(candidate || '').match(/\b(\d{1,2})\b/);
-    if (match) return Number(match[1]);
-  }
-  return 0;
-};
+const resolveGradeNumber = (classRow: any) => getClassGradeNumber(classRow);
 
 export default function SchoolAdminCurriculumTracker() {
   const { user } = useAuth();

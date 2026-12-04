@@ -3,6 +3,29 @@ import { calculatePathwayPerformance, strongestPathway } from './pathwayPerforma
 export type Curriculum = 'CBE' | '844';
 export type SchoolLevelBand = 'primary' | 'junior' | 'senior';
 
+/** Resolve a grade/form from both current and legacy streamed-class fields. */
+export function getClassGradeNumber(classData?: {
+  grade_level?: number | string | null;
+  level?: number | string | null;
+  name?: string | null;
+  stream?: string | null;
+  stream_name?: string | null;
+}): number {
+  const candidates = [classData?.grade_level, classData?.level, classData?.name, classData?.stream, classData?.stream_name];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'number' && Number.isFinite(candidate)) return candidate;
+    const text = String(candidate ?? '').trim();
+    if (!text) continue;
+    const direct = Number(text);
+    if (Number.isFinite(direct)) return direct;
+    const labelled = text.match(/(?:grade|class|form|year)\s*[-_]?\s*(\d{1,2})/i);
+    if (labelled) return Number(labelled[1]);
+    const numeric = text.match(/\b(\d{1,2})\b/);
+    if (numeric) return Number(numeric[1]);
+  }
+  return 0;
+}
+
 /**
  * Returns true only for 8-4-4 Form 3/Form 4 classes.
  *
@@ -16,6 +39,8 @@ export function is844Curriculum(classData?: {
   grade_level?: number | string | null;
   level?: number | string | null;
   name?: string | null;
+  stream?: string | null;
+  stream_name?: string | null;
 }): boolean {
   const curriculum = String(classData?.curriculum || '').trim().toUpperCase();
   const normalizedCurriculum = curriculum.replace(/[^A-Z0-9]/g, '');
@@ -28,10 +53,7 @@ export function is844Curriculum(classData?: {
   if (isForm3Or4 && (normalizedCurriculum === '' || normalizedCurriculum === '844')) return true;
   if (normalizedCurriculum !== '844') return false;
 
-  const rawLevel = classData?.grade_level ?? classData?.level;
-  const parsedLevel = typeof rawLevel === 'number'
-    ? rawLevel
-    : parseInt(String(rawLevel ?? '').replace(/[^0-9-]/g, ''), 10);
+  const parsedLevel = getClassGradeNumber(classData);
 
   // Kimatu's 8-4-4 setup maps Form 3/Form 4 to grade levels 11/12, while
   // older school records may store the form number directly as 3/4.
@@ -49,12 +71,9 @@ export function curriculumScopeKey(classData?: Parameters<typeof is844Curriculum
 
 /** Stable level + curriculum key for all-stream and comparison cohorts. */
 export function curriculumCohortKey(classData?: Parameters<typeof is844Curriculum>[0]): string {
-  const rawLevel = classData?.grade_level ?? classData?.level;
-  const parsedLevel = typeof rawLevel === 'number'
-    ? rawLevel
-    : parseInt(String(rawLevel ?? '').replace(/[^0-9-]/g, ''), 10);
+  const parsedLevel = getClassGradeNumber(classData);
   const name = String(classData?.name || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  const levelKey = Number.isFinite(parsedLevel) ? String(parsedLevel) : `name:${name || 'unassigned'}`;
+  const levelKey = parsedLevel > 0 ? String(parsedLevel) : `name:${name || 'unassigned'}`;
   return `${curriculumScopeKey(classData)}:${levelKey}`;
 }
 
