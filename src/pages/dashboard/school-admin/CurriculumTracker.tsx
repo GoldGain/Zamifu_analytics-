@@ -66,12 +66,15 @@ export default function SchoolAdminCurriculumTracker() {
       const nextPlans = (planRows || []) as Plan[];
       const firstPlan = nextPlans.find((plan) => plan.term_id === nextTerm?.id);
       setTerms(nextTerms); setTerm(nextTerm); setPlans(nextPlans); setCoverage((coverageRows || []) as Coverage[]); setAssignments((assignmentRows || []) as Assignment[]); setClasses(classRows || []); setSubjects(subjectRows || []); setRecentAlerts((alertRows || []) as AlertRow[]);
-      setMappingClass((current) => nextPlans.some((plan) => plan.class_id === current) ? current : firstPlan?.class_id || '');
+      setMappingClass((current) => {
+        const hasCurrentClass = (classRows || []).some((item: any) => item.id === current);
+        return hasCurrentClass ? current : firstPlan?.class_id || '';
+      });
       setMappingSubject((current) => {
-        const classId = nextPlans.some((plan) => plan.class_id === mappingClass) ? mappingClass : firstPlan?.class_id;
-        return nextPlans.some((plan) => plan.class_id === classId && plan.subject_id === current)
+        const hasCurrentSubject = (subjectRows || []).some((item: any) => item.id === current);
+        return hasCurrentSubject
           ? current
-          : nextPlans.find((plan) => plan.class_id === classId)?.subject_id || firstPlan?.subject_id || '';
+          : nextPlans.find((plan) => plan.class_id === (mappingClass || firstPlan?.class_id))?.subject_id || firstPlan?.subject_id || '';
       });
     } catch (error: any) { toast.error(error.message || 'Could not load curriculum monitoring data'); } finally { setLoading(false); setRefreshing(false); }
   }, [schoolId, selectedTermId]);
@@ -94,6 +97,20 @@ export default function SchoolAdminCurriculumTracker() {
     setDraftTargetWeeks(Object.fromEntries(mappingPlans.map((plan) => [plan.id, plan.target_week])));
     setTimelineSaved(mappingPlans.length > 0);
   }, [mappingClass, mappingSubject, term?.id, mappingPlans]);
+  useEffect(() => {
+    if (!schoolId || !term?.id || !mappingClass || !mappingSubject) return;
+    let cancelled = false;
+    const loadSelectedPlans = async () => {
+      const { data, error } = await supabaseUntyped.from('curriculum_tracker_plans')
+        .select('id,class_id,subject_id,term_id,target_week,curriculum_sub_strand_id,curriculum_sub_strands(id,sub_strand_name,curriculum_strands(strand_name))')
+        .eq('school_id', schoolId).eq('class_id', mappingClass).eq('subject_id', mappingSubject).eq('term_id', term.id);
+      if (!cancelled && !error && data?.length) {
+        setPlans((current) => [...current.filter((plan) => !(plan.class_id === mappingClass && plan.subject_id === mappingSubject && plan.term_id === term.id)), ...(data as Plan[])]);
+      }
+    };
+    void loadSelectedPlans();
+    return () => { cancelled = true; };
+  }, [schoolId, term?.id, mappingClass, mappingSubject]);
   const filteredSummaries = teacherSummaries.filter((item) => {
     const haystack = `${item.assignment.teachers?.first_name || ''} ${item.assignment.teachers?.last_name || ''} ${item.assignment.subjects?.name || ''} ${formatClassStream(item.assignment.classes)}`.toLowerCase();
     return haystack.includes(search.toLowerCase()) && (!showOnlyOverdue || item.overdue.length > 0);
