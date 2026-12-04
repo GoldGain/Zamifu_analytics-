@@ -22,6 +22,7 @@ const ADMIN_GROUPS: Array<{ id: Audience; label: string }> = [
 ];
 const RESELLER_GROUPS: Array<{ id: Audience; label: string }> = [
   { id: 'selected_groups', label: 'Multiple role groups' },
+  { id: 'specific_individuals', label: 'Specific Individuals' },
   { id: 'all_staff', label: 'All Staff' },
   { id: 'admins_only', label: 'School Admins' },
   { id: 'teachers_only', label: 'Teachers Only' },
@@ -66,7 +67,8 @@ export default function TargetedNotificationComposer({ mode }: { mode: Mode }) {
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
-  const [lastResult, setLastResult] = useState<{ count: number; pushSent: number; pushFailed: number } | null>(null);
+  const [individualLoading, setIndividualLoading] = useState(false);
+  const [lastResult, setLastResult] = useState<{ count: number; pushSent: number; pushFailed: number; pushAttempted: number; warning: string | null } | null>(null);
 
   useEffect(() => {
     if (!user?.id) return;
@@ -76,7 +78,7 @@ export default function TargetedNotificationComposer({ mode }: { mode: Mode }) {
       const { data, error } = await supabaseUntyped.functions.invoke('notification-center', { body: { action: 'options' } });
       if (!active) return;
       if (error || data?.error) {
-        toast.error(await requestError(error) || data?.error || 'Unable to load message audiences.');
+        toast.error(data?.error || await requestError(error));
       } else {
         const nextSchools = (data?.schools || []) as School[];
         setSchools(nextSchools);
@@ -91,6 +93,27 @@ export default function TargetedNotificationComposer({ mode }: { mode: Mode }) {
     return () => { active = false; };
   }, [mode, user?.id, user?.schoolId]);
 
+  useEffect(() => {
+    if (mode !== 'reseller') return;
+    let active = true;
+    setIndividuals([]);
+    setIndividualIds([]);
+    if (!schoolId || schoolId === ALL_SCHOOLS_ID || audience !== 'specific_individuals') {
+      setIndividualLoading(false);
+      return;
+    }
+    setIndividualLoading(true);
+    void (async () => {
+      try {
+        const { data, error } = await supabaseUntyped.functions.invoke('notification-center', { body: { action: 'options', school_id: schoolId } });
+        if (!active) return;
+        if (error || data?.error) toast.error(data?.error || await requestError(error));
+        else setIndividuals(data?.individuals || []);
+      } finally { if (active) setIndividualLoading(false); }
+    })();
+    return () => { active = false; };
+  }, [mode, user?.id, schoolId, audience]);
+
   const groups = mode === 'reseller' ? RESELLER_GROUPS : ADMIN_GROUPS;
   const needsClass = audience === 'class_parents' || audience === 'class_students';
   const visibleStaff = useMemo(() => {
@@ -98,7 +121,8 @@ export default function TargetedNotificationComposer({ mode }: { mode: Mode }) {
     return staff.filter((person) => !query || `${person.name} ${person.role}`.toLowerCase().includes(query));
   }, [staff, staffFilter]);
   const selectedStaffCount = selectedStaffIds.filter((id) => staff.some((person) => person.id === id)).length;
-  const selectedIndividualCount = individualIds.length;
+  const selectedIndividualCount = individualIds.filter((id) => individuals.some((person) => person.id === id)).length;
+  const visibleIndividuals = individuals.filter((person) => `${person.name} ${person.role}`.toLowerCase().includes(staffFilter.trim().toLowerCase()));
 
   const resetAudienceFields = (next: Audience) => {
     setAudience(next);
@@ -112,6 +136,7 @@ export default function TargetedNotificationComposer({ mode }: { mode: Mode }) {
 
   const send = async () => {
     if (mode === 'reseller' && !schoolId) { toast.error('Choose a school or All schools.'); return; }
+    if (mode === 'reseller' && audience === 'specific_individuals' && schoolId === ALL_SCHOOLS_ID) { toast.error('Choose a single school for individual recipients.'); return; }
     if (needsClass && !classId) { toast.error('Choose a class.'); return; }
     if (audience === 'specific_staff' && selectedStaffCount === 0) { toast.error('Select at least one staff member.'); return; }
     if (audience === 'specific_individuals' && selectedIndividualCount === 0) { toast.error('Select at least one individual.'); return; }
@@ -136,6 +161,8 @@ export default function TargetedNotificationComposer({ mode }: { mode: Mode }) {
         count: Number(data?.notifications_created || 0),
         pushSent: Number(data?.push?.sent || 0),
         pushFailed: Number(data?.push?.failed || 0),
+        pushAttempted: Number(data?.push?.attempted || 0),
+        warning: data?.push?.warning ? String(data.push.warning) : null,
       };
       setLastResult(result);
       setMessage('');
@@ -191,8 +218,13 @@ export default function TargetedNotificationComposer({ mode }: { mode: Mode }) {
             </select>
           </label>}
 
-          {audience === 'specific_individuals' && mode === 'school-admin' && (
-            <div className="max-h-56 overflow-y-auto rounded-xl border border-slate-200">{individuals.map((person) => <label key={person.id} className="flex items-center gap-3 border-b border-slate-100 px-3 py-2.5 text-sm"><input type="checkbox" checked={individualIds.includes(person.id)} onChange={() => setIndividualIds((ids) => ids.includes(person.id) ? ids.filter((id) => id !== person.id) : [...ids, person.id])} /><span className="flex-1">{person.name}</span><span className="text-xs capitalize text-slate-500">{person.role.replaceAll('_', ' ')}</span></label>)}</div>
+          {audience === 'specific_individuals' && (
+            <div className="overflow-hidden rounded-xl border border-slate-200">
+              <input value={staffFilter} onChange={(event) => setStaffFilter(event.target.value)} placeholder="Filter recipients by name or role" className="w-full border-b border-slate-100 px-3 py-2.5 text-sm" />
+              <div className="max-h-56 overflow-y-auto">
+                {individualLoading ? <p className="px-3 py-4 text-sm text-slate-500">Loading authorized recipients…</p> : visibleIndividuals.length ? visibleIndividuals.map((person) => <label key={person.id} className="flex items-center gap-3 border-b border-slate-100 px-3 py-2.5 text-sm"><input type="checkbox" checked={individualIds.includes(person.id)} onChange={() => setIndividualIds((ids) => ids.includes(person.id) ? ids.filter((id) => id !== person.id) : [...ids, person.id])} /><span className="flex-1">{person.name}</span><span className="text-xs capitalize text-slate-500">{person.role.replaceAll('_', ' ')}</span></label>) : <p className="px-3 py-4 text-sm text-slate-500">{mode === 'reseller' && (!schoolId || schoolId === ALL_SCHOOLS_ID) ? 'Choose a single school to select individual recipients.' : 'No active recipients match your filter.'}</p>}
+              </div>
+            </div>
           )}
 
           {audience === 'specific_staff' && mode === 'school-admin' && (
@@ -228,7 +260,7 @@ export default function TargetedNotificationComposer({ mode }: { mode: Mode }) {
               {sending ? <LoaderCircle size={16} className="animate-spin" /> : <Send size={16} />} Send portal notification
             </button>
           </div>
-          {lastResult && <div className="rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"><strong>Notification saved for {lastResult.count} recipients.</strong> {lastResult.pushSent} Web Push device{lastResult.pushSent === 1 ? '' : 's'} reached{lastResult.pushFailed ? ` · ${lastResult.pushFailed} device${lastResult.pushFailed === 1 ? '' : 's'} could not be reached` : ''}. Recipients who are offline will still see the message in their inbox.</div>}
+          {lastResult && <div className="rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"><strong>Notification saved for {lastResult.count} recipients.</strong><p className="mt-1">{lastResult.pushAttempted ? `${lastResult.pushSent} of ${lastResult.pushAttempted} device pushes accepted by the push service${lastResult.pushFailed ? ` · ${lastResult.pushFailed} failed` : ''}.` : 'No saved device subscriptions were available for these recipients.'} Recipients can still read their saved inbox message.</p>{lastResult.warning && <p role="alert" className="mt-2 text-amber-800">{lastResult.warning}</p>}</div>}
         </>
       )}
     </section>

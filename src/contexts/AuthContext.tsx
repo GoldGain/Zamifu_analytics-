@@ -1,6 +1,9 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Capacitor } from '@capacitor/core';
+import { toast } from 'sonner';
+import type { Session } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase/client';
+import { removeDevicePush, withTimeout } from '@/hooks/usePWA';
 import type { UserRole, Profile } from '@/types/database';
 
 interface AuthUser {
@@ -78,11 +81,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [schoolData, setSchoolData] = useState<SchoolData | null>(null);
   const [loading, setLoading] = useState(true);
+  const activeUserId = useRef<string | null>(null);
+  const profileRequest = useRef(0);
   const [impersonation, setImpersonation] = useState<ImpersonationState | null>(() => {
     try { return JSON.parse(sessionStorage.getItem('zamifu_impersonation') || 'null'); } catch { return null; }
   });
 
-  const fetchSchoolData = async (schoolId: string, role?: UserRole) => {
+  const fetchSchoolData = async (schoolId: string, role?: UserRole, isCurrent = () => true) => {
     if (!schoolId) return;
     console.log('[AuthContext] fetchSchoolData called with schoolId:', schoolId);
     try {
@@ -105,7 +110,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      if (data) {
+      if (data && isCurrent()) {
         console.log('[AuthContext] Setting schoolData:', data.name);
         setSchoolData({
           id: data.id,
@@ -125,6 +130,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const fetchProfile = async (userId: string, email: string, metadata: any) => {
+    const request = ++profileRequest.current;
+    const isCurrent = () => activeUserId.current === userId && profileRequest.current === request;
     try {
       const { data, error } = await supabase
         .from('profiles')
@@ -132,6 +139,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         .eq('id', userId)
         .maybeSingle();
       
+      if (!isCurrent()) return;
       if (error) console.error('Profile fetch error:', error);
       
       const profileData = data as unknown as Profile | null;
@@ -148,7 +156,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         });
         // Fetch school data if user has a school
         if (profileData.school_id) {
-          await fetchSchoolData(profileData.school_id, profileData.role);
+          await fetchSchoolData(profileData.school_id, profileData.role, isCurrent);
         }
       } else {
         const schoolId = metadata?.school_id || null;
@@ -162,39 +170,52 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           avatarUrl: null,
         });
         if (schoolId) {
-          await fetchSchoolData(schoolId, metadata?.role as UserRole | undefined);
+          await fetchSchoolData(schoolId, metadata?.role as UserRole | undefined, isCurrent);
         }
       }
     } catch (err) {
       console.error('fetchProfile error:', err);
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   };
 
   useEffect(() => {
-    // 1. Get initial session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session) {
-        fetchProfile(session.user.id, session.user.email!, session.user.user_metadata);
-      } else {
-        setLoading(false);
+    let alive = true;
+    let authEventObserved = false;
+    const acceptSession = (session: Session | null) => {
+      if (!alive) return;
+      const nextUserId = session?.user?.id || null;
+      if (activeUserId.current !== nextUserId) {
+        // Remove the old account before its replacement profile finishes loading.
+        setUser(null);
+        setProfile(null);
+        setSchoolData(null);
+        setLoading(Boolean(session));
       }
-    });
-
-    // 2. Listen for changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      activeUserId.current = nextUserId;
+      profileRequest.current += 1;
       if (session) {
-        fetchProfile(session.user.id, session.user.email!, session.user.user_metadata);
+        void fetchProfile(session.user.id, session.user.email!, session.user.user_metadata);
       } else {
         setUser(null);
         setProfile(null);
         setSchoolData(null);
         setLoading(false);
       }
+    };
+    // 1. Get initial session
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (!authEventObserved) acceptSession(session);
     });
 
-    return () => subscription.unsubscribe();
+    // 2. Listen for changes
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      authEventObserved = true;
+      acceptSession(session);
+    });
+
+    return () => { alive = false; profileRequest.current += 1; subscription.unsubscribe(); };
   }, []);
 
   const signIn = async (email: string, password: string) => {
@@ -213,10 +234,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const signOut = async () => {
-    await supabase.auth.signOut();
-    setUser(null);
-    setProfile(null);
-    setSchoolData(null);
+    try {
+      const { data, error: sessionError } = await withTimeout(supabase.auth.getSession(), 'Checking your sign-out session timed out. Please try again.');
+      if (sessionError) throw sessionError;
+      if (data.session) {
+        const cleanup = await removeDevicePush(data.session.user.id, supabase);
+        if (cleanup.error) toast.warning(`Signed out; device notification cleanup needs attention: ${cleanup.error}`);
+      }
+      const { error } = await withTimeout(supabase.auth.signOut(), 'Sign-out timed out. Please try again.');
+      if (error) throw error;
+      activeUserId.current = null;
+      profileRequest.current += 1;
+      setUser(null);
+      setProfile(null);
+      setSchoolData(null);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not sign out safely. Please try again.');
+      throw error;
+    }
   };
 
   const resetPassword = async (email: string) => {

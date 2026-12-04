@@ -1,16 +1,35 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import webpush from "npm:web-push@3.6.7";
+import { createECDH } from "node:crypto";
 
-const VAPID_PUBLIC_KEY = "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U";
 const STAFF_ROLES = ["teacher", "bursar", "store_keeper", "librarian"];
-const RESELLER_AUDIENCES = new Set(["all_staff", "selected_groups", "admins_only", "teachers_only", "dos_only", "bursars_only", "librarians_only", "store_keepers_only", "parents_only", "students_only"]);
+const RECIPIENT_ROLES = [...STAFF_ROLES, "school_admin", "parent", "student"];
+const RESELLER_AUDIENCES = new Set(["all_staff", "selected_groups", "specific_individuals", "admins_only", "teachers_only", "dos_only", "bursars_only", "librarians_only", "store_keepers_only", "parents_only", "students_only"]);
 const ADMIN_AUDIENCES = new Set(["all_staff", "specific_staff", "specific_individuals", "class_parents", "all_parents", "class_students", "all_students"]);
 const MAX_RECIPIENTS = 10000;
 const MAX_MESSAGE_LENGTH = 1800;
 
 type Profile = { id: string; role: string; school_id: string | null; first_name?: string | null; last_name?: string | null; is_active?: boolean | null };
 type Recipient = { id: string; role: string; school_id?: string | null };
+
+function pushPrivateKey() {
+  return Deno.env.get("ANALYTICS_VAPID_PRIVATE_KEY") || Deno.env.get("VAPID_PRIVATE_KEY");
+}
+
+function pushConfiguration() {
+  const privateKey = pushPrivateKey();
+  if (!privateKey) return { configured: false, public_key: null, warning: "ANALYTICS_VAPID_PRIVATE_KEY is not configured on the backend." };
+  try {
+    // Publish only the public half of the existing pair; do not rotate shared keys.
+    if (!/^[A-Za-z0-9_-]{43}$/.test(privateKey) || Buffer.from(privateKey, "base64url").length !== 32) throw new Error("Invalid P-256 private key");
+    const ecdh = createECDH("prime256v1");
+    ecdh.setPrivateKey(Buffer.from(privateKey, "base64url"));
+    return { configured: true, public_key: ecdh.getPublicKey().toString("base64url"), warning: null };
+  } catch {
+    return { configured: false, public_key: null, warning: "The backend VAPID private key is invalid." };
+  }
+}
 
 function corsHeaders(origin: string | null) {
   const allowed = new Set([
@@ -57,7 +76,7 @@ function endpointAllowed(raw: unknown): raw is string {
   if (typeof raw !== "string" || raw.length > 2048) return false;
   try {
     const url = new URL(raw);
-    if (url.protocol !== "https:") return false;
+    if (url.protocol !== "https:" || url.username || url.password || (url.port && url.port !== "443")) return false;
     const host = url.hostname.toLowerCase();
     return host === "fcm.googleapis.com" || host === "android.googleapis.com" ||
       host === "web.push.apple.com" || host === "api.push.apple.com" ||
@@ -106,11 +125,11 @@ async function profileRecipients(admin: any, schoolId: string, roles: string[]):
 }
 
 async function resolveResellerAudience(admin: any, schoolId: string, audience: string, userIds: unknown): Promise<Recipient[]> {
+  if (audience === "specific_individuals") return selectedRecipients(admin, schoolId, userIds, RECIPIENT_ROLES);
   if (audience === "dos_only") {
     const teachers = await profileRecipients(admin, schoolId, ["teacher"]);
-    const { data: staffRows, error: staffError } = await admin.from("teachers")
-      .select("id, profile_id, is_dean_of_studies").eq("school_id", schoolId).eq("is_active", true);
-    if (staffError) throw staffError;
+    const staffRows = await fetchAllRows(() => admin.from("teachers")
+      .select("id, profile_id, is_dean_of_studies").eq("school_id", schoolId).eq("is_active", true).order("id"));
     const { data: school, error: schoolError } = await admin.from("schools")
       .select("dean_of_studies_id").eq("id", schoolId).maybeSingle();
     if (schoolError) throw schoolError;
@@ -171,6 +190,17 @@ async function linkedParentRecipients(admin: any, schoolId: string, students: an
   return profiles.filter((profile) => parentIds.has(profile.id));
 }
 
+async function selectedRecipients(admin: any, schoolId: string, userIds: unknown, roles: string[]): Promise<Recipient[]> {
+  if (!Array.isArray(userIds) || userIds.length === 0 || userIds.length > 200) throw new Error("Select one or more recipients.");
+  const ids = unique(userIds.filter((id): id is string => typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)));
+  if (ids.length !== userIds.length) throw new Error("Invalid recipient selection.");
+  const { data, error } = await admin.from("profiles").select("id, role, school_id")
+    .eq("school_id", schoolId).eq("is_active", true).in("role", roles).in("id", ids).limit(200);
+  if (error) throw error;
+  if ((data || []).length !== ids.length) throw new Error("The selected recipients are not active accounts in this school. Refresh and select again.");
+  return data as Recipient[];
+}
+
 async function resolveAudience(admin: any, actor: Profile, schoolId: string, audience: string, classId: string | null, userIds: unknown): Promise<Recipient[]> {
   if (actor.role === "reseller_super_admin") {
     if (!RESELLER_AUDIENCES.has(audience)) throw new Error("That audience is not available to Reseller Admins.");
@@ -179,14 +209,7 @@ async function resolveAudience(admin: any, actor: Profile, schoolId: string, aud
   if (actor.role !== "school_admin" || !ADMIN_AUDIENCES.has(audience)) throw new Error("That audience is not available to your role.");
   if (audience === "all_staff") return profileRecipients(admin, schoolId, STAFF_ROLES);
   if (audience === "specific_staff" || audience === "specific_individuals") {
-    if (!Array.isArray(userIds) || userIds.length === 0 || userIds.length > 200) throw new Error("Select one or more staff members.");
-    const ids = unique(userIds.filter((id): id is string => typeof id === "string" && id.length <= 64));
-    if (ids.length !== userIds.length) throw new Error("Invalid staff selection.");
-    const recipients = await profileRecipients(admin, schoolId, audience === "specific_staff" ? STAFF_ROLES : [...STAFF_ROLES, "school_admin"]);
-    const byId = new Map(recipients.map((row) => [row.id, row]));
-    const selected = ids.map((id) => byId.get(id)).filter((row): row is Recipient => !!row);
-    if (selected.length !== ids.length) throw new Error("The selected staff list changed. Refresh and choose active staff in your school.");
-    return selected;
+    return selectedRecipients(admin, schoolId, userIds, audience === "specific_staff" ? STAFF_ROLES : RECIPIENT_ROLES);
   }
   if (audience === "all_parents") return profileRecipients(admin, schoolId, ["parent"]);
   if (audience === "all_students") {
@@ -208,6 +231,32 @@ async function resolveAudience(admin: any, actor: Profile, schoolId: string, aud
   throw new Error("Unsupported audience.");
 }
 
+async function saveSubscription(admin: any, userId: string, subscription: any) {
+  const { endpoint, keys: { p256dh, auth } } = subscription;
+  const { error } = await admin.from("targeted_push_subscriptions").upsert({
+    user_id: userId, endpoint, p256dh, auth, subscription, updated_at: new Date().toISOString(),
+  }, { onConflict: "endpoint" });
+  if (error) throw error;
+  // Preserve the shared legacy table contract; do not add a uniqueness constraint.
+  // Rebind only this browser endpoint, never another device or another user's inbox.
+  const { data: existing, error: readError } = await admin.from("push_subscriptions")
+    .select("id").eq("subscription->>endpoint", endpoint).limit(1);
+  if (readError) throw readError;
+  const result = existing?.length
+    ? await admin.from("push_subscriptions").update({ user_id: userId, subscription }).eq("subscription->>endpoint", endpoint)
+    : await admin.from("push_subscriptions").insert({ user_id: userId, subscription });
+  if (result.error) throw result.error;
+}
+
+async function removeSubscription(admin: any, userId: string, endpoint: string) {
+  const results = await Promise.all([
+    admin.from("targeted_push_subscriptions").delete().eq("user_id", userId).eq("endpoint", endpoint),
+    admin.from("push_subscriptions").delete().eq("user_id", userId).eq("subscription->>endpoint", endpoint),
+  ]);
+  const failed = results.find((result) => result.error);
+  if (failed) throw failed.error;
+}
+
 async function pushOnlyToRecipients(admin: any, recipients: Recipient[], payload: { title: string; body: string; url: string }) {
   const ids = unique(recipients.map((row) => row.id));
   if (!ids.length) return { attempted: 0, sent: 0, failed: 0, warning: null as string | null };
@@ -220,17 +269,24 @@ async function pushOnlyToRecipients(admin: any, recipients: Recipient[], payload
       subscriptions.push(...rows);
     }
   } catch {
-    return { attempted: 0, sent: 0, failed: 0, warning: "Notifications saved; push subscriptions could not be read." };
+    return { attempted: 0, sent: 0, failed: 0, warning: "Notifications saved; targeted push subscriptions could not be read." };
   }
-  const eligible = subscriptions.filter((row: any) => endpointAllowed(row.endpoint || row.subscription?.endpoint) &&
-    (row.p256dh || row.subscription?.keys?.p256dh) && (row.auth || row.subscription?.keys?.auth));
+  const seenEndpoints = new Set<string>();
+  const eligible = subscriptions.filter((row: any) => {
+    const endpoint = row.endpoint || row.subscription?.endpoint;
+    if (seenEndpoints.has(endpoint)) return false;
+    seenEndpoints.add(endpoint);
+    return endpointAllowed(endpoint) &&
+      (row.p256dh || row.subscription?.keys?.p256dh) && (row.auth || row.subscription?.keys?.auth);
+  });
   if (!eligible.length) return { attempted: 0, sent: 0, failed: 0, warning: null as string | null };
-  const privateKey = Deno.env.get("VAPID_PRIVATE_KEY");
-  if (!privateKey) return { attempted: eligible.length, sent: 0, failed: eligible.length, warning: "VAPID_PRIVATE_KEY is not configured." };
+  const privateKey = pushPrivateKey();
+  const config = pushConfiguration();
+  if (!privateKey || !config.configured) return { attempted: eligible.length, sent: 0, failed: eligible.length, warning: config.warning };
   let sent = 0;
   let failed = 0;
   try {
-    webpush.setVapidDetails("https://zamifu.company", VAPID_PUBLIC_KEY, privateKey);
+    webpush.setVapidDetails("https://zamifu.company", config.public_key!, privateKey);
   } catch {
     return { attempted: eligible.length, sent: 0, failed: eligible.length, warning: "VAPID configuration is invalid." };
   }
@@ -251,14 +307,15 @@ async function pushOnlyToRecipients(admin: any, recipients: Recipient[], payload
       } catch (error: any) {
         failed++;
         const status = Number(error?.statusCode || error?.status || 0);
+        console.warn("Analytics web push rejected", { status, user_id: row.user_id });
         if (status === 404 || status === 410) {
-          await admin.from("targeted_push_subscriptions").delete().eq("endpoint", subscription.endpoint);
+          await removeSubscription(admin, row.user_id, subscription.endpoint).catch(() => console.warn("Unable to remove an expired Analytics subscription"));
         }
       }
     }));
     void results;
   }
-  return { attempted: eligible.length, sent, failed, warning: null as string | null };
+  return { attempted: eligible.length, sent, failed, warning: failed ? "Some push services rejected delivery. Enable alerts again on the affected devices; inbox messages are saved." : null };
 }
 
 async function insertNotifications(admin: any, actor: Profile, school: any, audience: string, classId: string | null, recipients: Recipient[], title: string, message: string, type = "targeted_message", actionUrl: string | null = null) {
@@ -284,10 +341,20 @@ async function insertNotifications(admin: any, actor: Profile, school: any, audi
   return { notifications_created: rows.length, push };
 }
 
-async function getOptions(admin: any, userClient: any, actor: Profile) {
+async function individualOptions(admin: any, schoolId: string) {
+  return (await fetchAllRows(() => admin.from("profiles").select("id, role, first_name, last_name")
+    .eq("school_id", schoolId).eq("is_active", true).in("role", RECIPIENT_ROLES).order("id")))
+    .map((row: any) => ({ id: row.id, role: row.role, name: `${row.first_name || ""} ${row.last_name || ""}`.trim() || "User" }));
+}
+
+async function getOptions(admin: any, userClient: any, actor: Profile, requestedSchoolId?: string) {
   if (actor.role === "reseller_super_admin") {
     const schools = await resellerSchoolIds(userClient);
-    return { schools, classes: [], staff: [] };
+    if (requestedSchoolId && requestedSchoolId !== "__all_schools__") {
+      if (!schools.some((school) => school.id === requestedSchoolId)) throw new Error("This school is outside your reseller account.");
+      return { schools, classes: [], staff: [], individuals: await individualOptions(admin, requestedSchoolId) };
+    }
+    return { schools, classes: [], staff: [], individuals: [] };
   }
   if (actor.role !== "school_admin" || !actor.school_id) throw new Error("Only School Admins and Reseller Admins can use this composer.");
   const [{ data: school, error: schoolError }, { data: classes, error: classError }] = await Promise.all([
@@ -301,7 +368,7 @@ async function getOptions(admin: any, userClient: any, actor: Profile) {
     schools: school ? [school] : [],
     classes: classes || [],
     staff: staffRows.map((row: any) => ({ id: row.id, role: row.role, name: `${row.first_name || ""} ${row.last_name || ""}`.trim() || "Staff member" })),
-    individuals: (await fetchAllRows(() => admin.from("profiles").select("id, role, first_name, last_name").eq("school_id", actor.school_id).eq("is_active", true).in("role", [...STAFF_ROLES, "school_admin"]).order("first_name"), 5000)).map((row: any) => ({ id: row.id, role: row.role, name: `${row.first_name || ""} ${row.last_name || ""}`.trim() || "User" })),
+    individuals: await individualOptions(admin, actor.school_id),
   };
 }
 
@@ -374,28 +441,26 @@ Deno.serve(async (req: Request) => {
     const body = await req.json().catch(() => ({}));
     const action = String(body.action || "");
 
-    if (action === "options") return json({ ok: true, ...(await getOptions(admin, userClient, actor)) }, 200, headers);
+    if (action === "push_config") return json({ ok: true, ...pushConfiguration() }, 200, headers);
+    if (action === "options") return json({ ok: true, ...(await getOptions(admin, userClient, actor, body.school_id)) }, 200, headers);
 
     if (action === "subscribe") {
       const subscription = body.subscription;
       const endpoint = subscription?.endpoint;
       const p256dh = subscription?.keys?.p256dh;
       const auth = subscription?.keys?.auth;
-      if (!endpointAllowed(endpoint) || typeof p256dh !== "string" || typeof auth !== "string" || p256dh.length > 256 || auth.length > 256) {
+      if (actor.role === "reseller_super_admin") return json({ error: "Reseller accounts send notifications but do not receive them." }, 403, headers);
+      if (!endpointAllowed(endpoint) || typeof p256dh !== "string" || !p256dh || typeof auth !== "string" || !auth || p256dh.length > 256 || auth.length > 256) {
         return json({ error: "The push subscription is invalid." }, 400, headers);
       }
-      const { error } = await admin.from("targeted_push_subscriptions").upsert({
-        user_id: actor.id, endpoint, p256dh, auth, subscription, updated_at: new Date().toISOString(),
-      }, { onConflict: "endpoint" });
-      if (error) throw error;
+      await saveSubscription(admin, actor.id, subscription);
       return json({ ok: true, subscription_saved: true }, 200, headers);
     }
 
     if (action === "unsubscribe") {
       const endpoint = body.endpoint;
       if (!endpointAllowed(endpoint)) return json({ error: "The push endpoint is invalid." }, 400, headers);
-      const { error } = await admin.from("targeted_push_subscriptions").delete().eq("user_id", actor.id).eq("endpoint", endpoint);
-      if (error) throw error;
+      await removeSubscription(admin, actor.id, endpoint);
       return json({ ok: true }, 200, headers);
     }
 
@@ -409,6 +474,7 @@ Deno.serve(async (req: Request) => {
       let recipients: Recipient[];
       if (isAllSchools) {
         if (!RESELLER_AUDIENCES.has(audience)) throw new Error("That audience is not available to Reseller Admins.");
+        if (audience === "specific_individuals") throw new Error("Choose a single school for individual recipients.");
         const schools = await resellerSchoolIds(userClient);
         if (!schools.length) throw new Error("No schools are available in your reseller account.");
         const schoolRecipients = await Promise.all(schools.map((item) => resolveResellerAudience(admin, item.id, audience, body.user_ids)));

@@ -1,101 +1,86 @@
-// Zamifu Analytics Service Worker - v2.1 app-update refresh
-const CACHE_NAME = 'zamifu-v5-referrals-20261105';
-const STATIC_ASSETS = [
-  '/',
-  '/index.html',
-  '/manifest.json',
-];
+// Zamifu Analytics Service Worker - notification delivery repair
+const CACHE_NAME = 'zamifu-v6-notifications-20261204';
+const STATIC_ASSETS = ['/', '/index.html', '/manifest.json'];
 
-// Install event - cache static assets
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    Promise.all([
-      caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)),
-      self.skipWaiting(),
-    ])
-  );
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    await Promise.allSettled(STATIC_ASSETS.map((asset) => cache.add(asset)));
+    await self.skipWaiting();
+  })());
 });
 
-// Activate event - clean old caches
 self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    (async () => {
-      const cacheNames = await caches.keys();
-      await Promise.all(
-        cacheNames
-          .filter((name) => name !== CACHE_NAME)
-          .map((name) => caches.delete(name))
-      );
-      await self.clients.claim();
-    })()
-  );
+  event.waitUntil((async () => {
+    const names = await caches.keys();
+    await Promise.all(names.filter((name) => name.startsWith('zamifu-') && name !== CACHE_NAME).map((name) => caches.delete(name)));
+    await self.clients.claim();
+  })());
 });
 
-// Fetch event - network first, fallback to cache
 self.addEventListener('fetch', (event) => {
-  // Skip non-GET requests and Supabase API calls
-  if (event.request.method !== 'GET') return;
-  if (event.request.url.includes('supabase.co')) return;
-
-  event.respondWith(
-    fetch(event.request)
-      .then((response) => {
-        // Cache successful responses
-        if (response.ok) {
-          const responseClone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(event.request, responseClone);
-          });
-        }
-        return response;
-      })
-      .catch(() => {
-        // Fallback to cache when offline
-        return caches.match(event.request).then((cached) => {
-          if (cached) return cached;
-          // Return offline page for navigation requests
-          if (event.request.mode === 'navigate') {
-            return caches.match('/index.html');
-          }
-        });
-      })
-  );
+  const url = new URL(event.request.url);
+  // Never cache API responses or external services, including authentication.
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
+  event.respondWith((async () => {
+    try {
+      const response = await fetch(event.request);
+      if (response.ok && response.type !== 'opaque') {
+        const copy = response.clone();
+        event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)).catch(() => {}));
+      }
+      return response;
+    } catch {
+      return await caches.match(event.request) ||
+        (event.request.mode === 'navigate' ? await caches.match('/index.html') : null) || Response.error();
+    }
+  })());
 });
 
-// Push notification event
+function notificationUrl(value) {
+  try {
+    const url = new URL(value || '/', self.location.origin);
+    if (url.origin === self.location.origin) return url.href;
+  } catch { /* Invalid or external destinations must not leave this app. */ }
+  return `${self.location.origin}/`;
+}
+
 self.addEventListener('push', (event) => {
-  const data = event.data ? event.data.json() : {};
-  const title = data.title || 'CBE-Analytics Notification';
+  let data = {};
+  if (event.data) {
+    try { data = event.data.json() || {}; }
+    catch { data = { body: event.data.text() }; }
+  }
+  if (typeof data !== 'object') data = { body: String(data) };
   const options = {
-    body: data.body || 'You have a new notification',
+    body: data.body || data.message || 'You have a new school notification',
     icon: '/icon-192.png',
     badge: '/icon-192.png',
     vibrate: [100, 50, 100],
-    data: { url: data.url || '/' },
-    actions: [
-      { action: 'view', title: 'View' },
-      { action: 'dismiss', title: 'Dismiss' },
-    ],
+    data: { url: notificationUrl(data.url) },
+    ...(data.tag ? { tag: String(data.tag) } : {}),
+    actions: [{ action: 'view', title: 'View' }, { action: 'dismiss', title: 'Dismiss' }],
   };
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil((async () => {
+    await self.registration.showNotification(data.title || 'Zamifu Analytics', options);
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of windows) client.postMessage({ type: 'NOTIFICATION_RECEIVED' });
+  })());
 });
 
-// Notification click event
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  if (event.action === 'view' || !event.action) {
-    const url = event.notification.data?.url || '/';
-    event.waitUntil(
-      clients.matchAll({ type: 'window' }).then((clientList) => {
-        for (const client of clientList) {
-          if (client.url === url && 'focus' in client) {
-            return client.focus();
-          }
-        }
-        if (clients.openWindow) {
-          return clients.openWindow(url);
-        }
-      })
-    );
-  }
+  if (event.action === 'dismiss') return;
+  const url = notificationUrl(event.notification.data?.url);
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const exact = windows.find((client) => client.url === url);
+    if (exact && 'focus' in exact) return exact.focus();
+    const current = windows.find((client) => new URL(client.url).origin === self.location.origin);
+    if (current && 'focus' in current && 'navigate' in current) {
+      await current.navigate(url);
+      return current.focus();
+    }
+    if (self.clients.openWindow) return self.clients.openWindow(url);
+  })());
 });

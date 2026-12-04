@@ -333,8 +333,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const canSwitchToTeacher = user?.role === 'school_admin' && additionalRoles.includes('teacher');
 
   const handleLogout = async () => {
-    await signOut();
-    navigate('/auth/login');
+    try {
+      await signOut();
+      navigate('/auth/login');
+    } catch (error) {
+      // AuthContext shows the actionable cleanup/sign-out error; keep this account open.
+      console.warn('Sign-out was not completed:', error);
+    }
   };
 
   return (
@@ -487,7 +492,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </div>
             <div className="flex min-w-0 items-center gap-2 sm:gap-3">
               <PWAInstallButton variant="icon" />
-              {['school_admin','teacher','bursar','store_keeper','librarian','student','parent'].includes(user?.role || '') && <NotificationBell />}
+              {['school_admin','teacher','bursar','store_keeper','librarian','student','parent'].includes(user?.role || '') && <NotificationBell key={user?.id} />}
               <Link to="/" className="text-sm text-[#666666] hover:text-[#111111] flex items-center gap-1">
                 <Home className="w-4 h-4" />
                 <span className="hidden sm:inline">Home</span>
