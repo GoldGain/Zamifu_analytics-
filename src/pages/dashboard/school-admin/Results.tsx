@@ -2085,7 +2085,11 @@ export default function SchoolAdminResults({ scope = 'school' }: { scope?: Resul
     // into an empty report when their status/is_active metadata is inconsistent.
     try {
       const activeRows = await load(true);
-      if (activeRows.length) return activeRows;
+      const eligibleRows = activeRows.filter((row: any) => {
+        const student = row?.students;
+        return !student || student.is_active !== false || String(student.status || '').toLowerCase() === 'graduated';
+      });
+      if (eligibleRows.length) return eligibleRows;
     } catch (error) {
       console.warn('Active-student result join unavailable; using roster fallback:', error);
     }
@@ -2102,7 +2106,13 @@ export default function SchoolAdminResults({ scope = 'school' }: { scope?: Resul
       .order('id')
       .range(from, to));
     const rosterById = new Map(roster.map((student: any) => [student.id, student]));
-    return fallbackRows.map((row: any) => ({ ...row, students: row.students || rosterById.get(row.student_id) })).filter((row: any) => row.students || !baseSelect.includes('students('));
+    return fallbackRows
+      .map((row: any) => ({ ...row, students: row.students || rosterById.get(row.student_id) }))
+      .filter((row: any) => {
+        if (!baseSelect.includes('students(')) return true;
+        const student = row.students;
+        return Boolean(student) && (student.is_active !== false || String(student.status || '').toLowerCase() === 'graduated');
+      });
   };
 
   const fetchResultsForClassIds = async (classIds: string[], termId: string, examId?: string): Promise<any[]> =>
