@@ -33,9 +33,12 @@ const id = n => `${String(n).padStart(8, '0')}-0000-0000-0000-000000000001`;
 
 test('VAPID public half is derived from the existing private half, never hardcoded or rotated', () => {
   const key = createECDH('prime256v1'); key.generateKeys();
-  const { context } = backend({}, { VAPID_PRIVATE_KEY: key.getPrivateKey().toString('base64url') });
+  const privateKey = key.getPrivateKey().toString('base64url');
+  const { context } = backend({}, { VAPID_PRIVATE_KEY: privateKey });
   assert.equal(context.pushConfiguration().public_key, key.getPublicKey().toString('base64url'));
   assert.equal(context.pushConfiguration().configured, true);
+  assert.equal(backend({}, { VAPID_PRIVATE_KEY: `  ${privateKey}=\n` }).context.pushConfiguration().configured, true);
+  assert.equal(backend({}, { VAPID_PRIVATE_KEY: Buffer.from(key.getPrivateKey()).toString('base64') }).context.pushConfiguration().configured, true);
   assert.equal(backend().context.pushConfiguration().configured, false);
   assert.equal(backend({}, { VAPID_PRIVATE_KEY: 'bad-key' }).context.pushConfiguration().configured, false);
 });

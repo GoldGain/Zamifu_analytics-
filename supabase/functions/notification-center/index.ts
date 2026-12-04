@@ -17,12 +17,22 @@ function pushPrivateKey() {
   return Deno.env.get("ANALYTICS_VAPID_PRIVATE_KEY") || Deno.env.get("VAPID_PRIVATE_KEY");
 }
 
+function normalizedPushPrivateKey() {
+  const raw = pushPrivateKey();
+  if (!raw) return null;
+  const normalized = String(raw).trim().replace(/\s+/g, "").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  if (!/^[A-Za-z0-9_-]{43}$/.test(normalized)) return null;
+  const bytes = Buffer.from(normalized, "base64url");
+  if (bytes.length !== 32) return null;
+  return normalized;
+}
+
 function pushConfiguration() {
-  const privateKey = pushPrivateKey();
-  if (!privateKey) return { configured: false, public_key: null, warning: "ANALYTICS_VAPID_PRIVATE_KEY is not configured on the backend." };
+  const privateKey = normalizedPushPrivateKey();
+  if (!pushPrivateKey()) return { configured: false, public_key: null, warning: "ANALYTICS_VAPID_PRIVATE_KEY is not configured on the backend." };
+  if (!privateKey) return { configured: false, public_key: null, warning: "The backend VAPID private key is invalid." };
   try {
     // Publish only the public half of the existing pair; do not rotate shared keys.
-    if (!/^[A-Za-z0-9_-]{43}$/.test(privateKey) || Buffer.from(privateKey, "base64url").length !== 32) throw new Error("Invalid P-256 private key");
     const ecdh = createECDH("prime256v1");
     ecdh.setPrivateKey(Buffer.from(privateKey, "base64url"));
     return { configured: true, public_key: ecdh.getPublicKey().toString("base64url"), warning: null };
@@ -280,7 +290,7 @@ async function pushOnlyToRecipients(admin: any, recipients: Recipient[], payload
       (row.p256dh || row.subscription?.keys?.p256dh) && (row.auth || row.subscription?.keys?.auth);
   });
   if (!eligible.length) return { attempted: 0, sent: 0, failed: 0, warning: null as string | null };
-  const privateKey = pushPrivateKey();
+  const privateKey = normalizedPushPrivateKey();
   const config = pushConfiguration();
   if (!privateKey || !config.configured) return { attempted: eligible.length, sent: 0, failed: eligible.length, warning: config.warning };
   let sent = 0;
