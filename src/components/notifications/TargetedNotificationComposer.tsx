@@ -9,6 +9,7 @@ type Audience = 'all_staff' | 'specific_staff' | 'specific_individuals' | 'class
 type School = { id: string; name: string };
 type SchoolClass = { id: string; name: string; stream?: string | null; stream_name?: string | null };
 type StaffMember = { id: string; name: string; role: string };
+const ALL_SCHOOLS_ID = '__all_schools__';
 
 const ADMIN_GROUPS: Array<{ id: Audience; label: string }> = [
   { id: 'all_staff', label: 'All Staff' },
@@ -110,7 +111,7 @@ export default function TargetedNotificationComposer({ mode }: { mode: Mode }) {
   };
 
   const send = async () => {
-    if (mode === 'reseller' && !schoolId) { toast.error('Choose a school.'); return; }
+    if (mode === 'reseller' && !schoolId) { toast.error('Choose a school or All schools.'); return; }
     if (needsClass && !classId) { toast.error('Choose a class.'); return; }
     if (audience === 'specific_staff' && selectedStaffCount === 0) { toast.error('Select at least one staff member.'); return; }
     if (audience === 'specific_individuals' && selectedIndividualCount === 0) { toast.error('Select at least one individual.'); return; }
@@ -147,7 +148,7 @@ export default function TargetedNotificationComposer({ mode }: { mode: Mode }) {
     }
   };
 
-  const selectedSchoolName = schools.find((school) => school.id === schoolId)?.name || 'selected school';
+  const selectedSchoolName = schoolId === ALL_SCHOOLS_ID ? 'all schools' : schools.find((school) => school.id === schoolId)?.name || 'selected school';
 
   return (
     <section className="space-y-5 rounded-2xl border border-blue-100 bg-white p-5 shadow-sm">
@@ -163,6 +164,7 @@ export default function TargetedNotificationComposer({ mode }: { mode: Mode }) {
               <label className="block text-sm font-semibold text-slate-700">School
                 <select value={schoolId} onChange={(event) => { setSchoolId(event.target.value); setLastResult(null); }} className="mt-2 w-full rounded-xl border border-slate-200 px-3 py-2.5 font-normal">
                   <option value="">Choose a school…</option>
+                  <option value={ALL_SCHOOLS_ID}>All schools</option>
                   {schools.map((school) => <option key={school.id} value={school.id}>{school.name}</option>)}
                 </select>
               </label>

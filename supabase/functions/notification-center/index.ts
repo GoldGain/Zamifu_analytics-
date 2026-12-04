@@ -10,7 +10,7 @@ const MAX_RECIPIENTS = 10000;
 const MAX_MESSAGE_LENGTH = 1800;
 
 type Profile = { id: string; role: string; school_id: string | null; first_name?: string | null; last_name?: string | null; is_active?: boolean | null };
-type Recipient = { id: string; role: string };
+type Recipient = { id: string; role: string; school_id?: string | null };
 
 function corsHeaders(origin: string | null) {
   const allowed = new Set([
@@ -100,9 +100,45 @@ async function schoolScope(admin: any, userClient: any, actor: Profile, schoolId
 
 async function profileRecipients(admin: any, schoolId: string, roles: string[]): Promise<Recipient[]> {
   if (!roles.length) return [];
-  const rows = await fetchAllRows(() => admin.from("profiles").select("id, role")
+  const rows = await fetchAllRows(() => admin.from("profiles").select("id, role, school_id")
     .eq("school_id", schoolId).eq("is_active", true).in("role", roles).order("id"));
-  return rows.map((row: any) => ({ id: row.id, role: row.role }));
+  return rows.map((row: any) => ({ id: row.id, role: row.role, school_id: row.school_id }));
+}
+
+async function resolveResellerAudience(admin: any, schoolId: string, audience: string, userIds: unknown): Promise<Recipient[]> {
+  if (audience === "dos_only") {
+    const teachers = await profileRecipients(admin, schoolId, ["teacher"]);
+    const { data: staffRows, error: staffError } = await admin.from("teachers")
+      .select("id, profile_id, is_dean_of_studies").eq("school_id", schoolId).eq("is_active", true);
+    if (staffError) throw staffError;
+    const { data: school, error: schoolError } = await admin.from("schools")
+      .select("dean_of_studies_id").eq("id", schoolId).maybeSingle();
+    if (schoolError) throw schoolError;
+    const dosIds = new Set((staffRows || [])
+      .filter((row: any) => row.is_dean_of_studies || row.id === school?.dean_of_studies_id)
+      .map((row: any) => row.profile_id));
+    return teachers.filter((teacher) => dosIds.has(teacher.id));
+  }
+  const roles: Record<string, string[]> = {
+    all_staff: STAFF_ROLES,
+    admins_only: ["school_admin"],
+    teachers_only: ["teacher"],
+    bursars_only: ["bursar"],
+    librarians_only: ["librarian"],
+    store_keepers_only: ["store_keeper"],
+    parents_only: ["parent"],
+    students_only: ["student"],
+  };
+  if (audience === "selected_groups") {
+    if (!Array.isArray(userIds) || userIds.length === 0 || userIds.length > 20) throw new Error("Select at least one role group.");
+    const validGroupIds = new Set([...Object.keys(roles), "dos_only"]);
+    const groupIds = unique(userIds.filter((id): id is string => typeof id === "string" && validGroupIds.has(id)));
+    if (groupIds.length !== userIds.length) throw new Error("Invalid role group selection.");
+    const recipients = await profileRecipients(admin, schoolId, unique(groupIds.filter((id) => id !== "dos_only").flatMap((id) => roles[id])));
+    if (groupIds.includes("dos_only")) recipients.push(...await resolveResellerAudience(admin, schoolId, "dos_only", []));
+    return unique(recipients.map((recipient) => recipient.id)).map((id) => recipients.find((recipient) => recipient.id === id)!);
+  }
+  return profileRecipients(admin, schoolId, roles[audience] || []);
 }
 
 async function studentsInClass(admin: any, schoolId: string, classId: string | null) {
@@ -138,48 +174,7 @@ async function linkedParentRecipients(admin: any, schoolId: string, students: an
 async function resolveAudience(admin: any, actor: Profile, schoolId: string, audience: string, classId: string | null, userIds: unknown): Promise<Recipient[]> {
   if (actor.role === "reseller_super_admin") {
     if (!RESELLER_AUDIENCES.has(audience)) throw new Error("That audience is not available to Reseller Admins.");
-    if (audience === "dos_only") {
-      const teachers = await profileRecipients(admin, schoolId, ["teacher"]);
-      const { data: staffRows, error: staffError } = await admin.from("teachers")
-        .select("id, profile_id, is_dean_of_studies").eq("school_id", schoolId).eq("is_active", true);
-      if (staffError) throw staffError;
-      const { data: school, error: schoolError } = await admin.from("schools")
-        .select("dean_of_studies_id").eq("id", schoolId).maybeSingle();
-      if (schoolError) throw schoolError;
-      const dosIds = new Set((staffRows || [])
-        .filter((row: any) => row.is_dean_of_studies || row.id === school?.dean_of_studies_id)
-        .map((row: any) => row.profile_id));
-      return teachers.filter((teacher) => dosIds.has(teacher.id));
-    }
-    const roles: Record<string, string[]> = {
-      all_staff: STAFF_ROLES,
-      admins_only: ["school_admin"],
-      teachers_only: ["teacher"],
-      bursars_only: ["bursar"],
-      librarians_only: ["librarian"],
-      store_keepers_only: ["store_keeper"],
-      parents_only: ["parent"],
-      students_only: ["student"],
-    };
-    if (audience === "selected_groups") {
-      if (!Array.isArray(userIds) || userIds.length === 0 || userIds.length > 20) throw new Error("Select at least one role group.");
-      const validGroupIds = new Set([...Object.keys(roles), "dos_only"]);
-      const groupIds = unique(userIds.filter((id): id is string => typeof id === "string" && validGroupIds.has(id)));
-      if (groupIds.length !== userIds.length) throw new Error("Invalid role group selection.");
-      const recipients = await profileRecipients(admin, schoolId, unique(groupIds.filter((id) => id !== "dos_only").flatMap((id) => roles[id])));
-      if (groupIds.includes("dos_only")) {
-        const teachers = await profileRecipients(admin, schoolId, ["teacher"]);
-        const { data: staffRows, error: staffError } = await admin.from("teachers")
-          .select("id, profile_id, is_dean_of_studies").eq("school_id", schoolId).eq("is_active", true);
-        if (staffError) throw staffError;
-        const { data: school, error: schoolError } = await admin.from("schools").select("dean_of_studies_id").eq("id", schoolId).maybeSingle();
-        if (schoolError) throw schoolError;
-        const dosIds = new Set((staffRows || []).filter((row: any) => row.is_dean_of_studies || row.id === school?.dean_of_studies_id).map((row: any) => row.profile_id));
-        recipients.push(...teachers.filter((teacher) => dosIds.has(teacher.id)));
-      }
-      return unique(recipients.map((recipient) => recipient.id)).map((id) => recipients.find((recipient) => recipient.id === id)!);
-    }
-    return profileRecipients(admin, schoolId, roles[audience]);
+    return resolveResellerAudience(admin, schoolId, audience, userIds);
   }
   if (actor.role !== "school_admin" || !ADMIN_AUDIENCES.has(audience)) throw new Error("That audience is not available to your role.");
   if (audience === "all_staff") return profileRecipients(admin, schoolId, STAFF_ROLES);
@@ -271,7 +266,7 @@ async function insertNotifications(admin: any, actor: Profile, school: any, audi
   if (!recipients.length) return { notifications_created: 0, push: { attempted: 0, sent: 0, failed: 0, warning: null } };
   const rows = recipients.map((recipient) => ({
     target_user_id: recipient.id,
-    school_id: school.id,
+    school_id: recipient.school_id || school.id,
     sender_id: actor.id,
     target_role: recipient.role,
     target_group: audience,
@@ -407,10 +402,22 @@ Deno.serve(async (req: Request) => {
     if (action === "send_targeted") {
       if (actor.role !== "school_admin" && actor.role !== "reseller_super_admin") throw new Error("Only School Admins and Reseller Admins can send targeted notifications.");
       const schoolId = String(body.school_id || "");
-      const school = await schoolScope(admin, userClient, actor, schoolId);
       const audience = String(body.audience || "");
       const classId = body.class_id ? String(body.class_id) : null;
-      const recipients = await resolveAudience(admin, actor, schoolId, audience, classId, body.user_ids);
+      const isAllSchools = actor.role === "reseller_super_admin" && schoolId === "__all_schools__";
+      let school: any;
+      let recipients: Recipient[];
+      if (isAllSchools) {
+        if (!RESELLER_AUDIENCES.has(audience)) throw new Error("That audience is not available to Reseller Admins.");
+        const schools = await resellerSchoolIds(userClient);
+        if (!schools.length) throw new Error("No schools are available in your reseller account.");
+        const schoolRecipients = await Promise.all(schools.map((item) => resolveResellerAudience(admin, item.id, audience, body.user_ids)));
+        recipients = schoolRecipients.flat();
+        school = { id: "__all_schools__", name: "all schools" };
+      } else {
+        school = await schoolScope(admin, userClient, actor, schoolId);
+        recipients = await resolveAudience(admin, actor, schoolId, audience, classId, body.user_ids);
+      }
       const title = cleanText(body.title, 120) || `Message from ${cleanText(school.name, 80) || "your school"}`;
       const message = cleanText(body.message, MAX_MESSAGE_LENGTH);
       if (!message) throw new Error("Enter a message.");
