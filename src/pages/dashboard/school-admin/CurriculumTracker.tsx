@@ -107,8 +107,15 @@ export default function SchoolAdminCurriculumTracker() {
       const cls = classes.find((item) => item.id === mappingClass); const subject = subjects.find((item) => item.id === mappingSubject); const grade = resolveGradeNumber(cls); const appSubjectName = String(subject?.name || '').trim().toLowerCase(); const curriculumSubjectName = appSubjectName === 'cre' ? 'Christian Religious Education' : appSubjectName === 'agriculture' ? (grade >= 7 ? 'Agriculture and Nutrition' : 'Agriculture & Nutrition') : appSubjectName === 'creative arts' && grade >= 7 ? 'Creative Arts and Sports' : appSubjectName === 'english' && grade === 6 ? 'English Activities' : appSubjectName === 'kiswahili' && grade === 6 ? 'Kiswahili Activities' : appSubjectName === 'integrated science' && grade === 6 ? 'Science & Technology' : subject?.name;
       if (!grade) throw new Error(`Could not determine the grade for ${formatClassStream(cls)}. Check the class grade or level before mapping.`);
       const { data: gradeRow } = await supabaseUntyped.from('curriculum_grades').select('id').eq('grade_number', grade).maybeSingle();
-      const { data: curriculumSubject } = await supabaseUntyped.from('curriculum_subjects').select('id').eq('subject_name', curriculumSubjectName).eq('grade_id', gradeRow?.id || '').maybeSingle();
-      if (!curriculumSubject?.id) throw new Error('No matching KICD curriculum hierarchy was found for this grade and subject.');
+      const canonicalSubject = (value: string) => String(value || '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '').replace(/activities$/g, '');
+      const requestedSubject = canonicalSubject(curriculumSubjectName || subject?.name || '');
+      const { data: curriculumSubjects } = await supabaseUntyped.from('curriculum_subjects').select('id,subject_name').eq('grade_id', gradeRow?.id || '');
+      const curriculumSubject = (curriculumSubjects || []).find((candidate: any) => canonicalSubject(candidate.subject_name) === requestedSubject)
+        || (curriculumSubjects || []).find((candidate: any) => {
+          const candidateName = canonicalSubject(candidate.subject_name);
+          return requestedSubject === 'agriculture' ? candidateName.includes('agriculture') : requestedSubject && (candidateName.includes(requestedSubject) || requestedSubject.includes(candidateName));
+        });
+      if (!curriculumSubject?.id) throw new Error(`No matching KICD curriculum hierarchy was found for ${subject?.name || 'this learning area'} in Grade ${grade}.`);
       const { data: strands } = await supabaseUntyped.from('curriculum_strands').select('id,strand_order,curriculum_sub_strands(id,sub_strand_order,is_current)').eq('subject_id', curriculumSubject.id).eq('is_current', true).order('strand_order');
       const subStrands = (strands || []).flatMap((strand: any) => (strand.curriculum_sub_strands || []).filter((item: any) => item.is_current !== false).sort((a: any, b: any) => (a.sub_strand_order || 0) - (b.sub_strand_order || 0)).map((item: any) => item.id));
       if (!subStrands.length) throw new Error('No current sub-strands found for this learning area.');

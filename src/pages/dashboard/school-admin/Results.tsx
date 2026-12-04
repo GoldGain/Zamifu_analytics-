@@ -2049,28 +2049,60 @@ export default function SchoolAdminResults({ scope = 'school' }: { scope?: Resul
   };
 
   const fetchResultsAll = async (classIds: string[], termId: string, examId?: string, selectCols?: string): Promise<any[]> => {
+    if (!classIds.length) return [];
     const pageSize = 1000;
-    const selected = ensureActiveStudentEmbed(selectCols || 'id, school_id, student_id, class_id, subject_id, term_id, exam_id, marks, out_of, percentage, converted_marks, cbc_grade, cbc_sublevel, cbc_points, grade_844, status, created_at, published_at, students(id, first_name, last_name, admission_number, assessment_number, photo_url, gender), subjects(name), classes(name, curriculum, grade_level, level, stream, stream_name), school_exams(name, type)');
-    const allResults: any[] = [];
-    let from = 0;
-    while (true) {
-      let q = supabaseUntyped.from('results')
-        .select(selected)
-        .or('is_active.eq.true,is_active.is.null,status.eq.graduated', { foreignTable: 'students' })
-        .in('class_id', classIds)
-        .eq('term_id', termId)
-        .eq('school_id', user?.schoolId)
-        .order('created_at')
-        .order('id');
-      if (examId) q = q.eq('exam_id', examId);
-      const { data, error } = await q.range(from, from + pageSize - 1);
-      if (error) throw error;
-      const batch = (data || []) as any[];
-      allResults.push(...batch);
-      if (batch.length < pageSize) break;
-      from += pageSize;
+    const baseSelect = selectCols || 'id, school_id, student_id, class_id, subject_id, term_id, exam_id, marks, out_of, percentage, converted_marks, cbc_grade, cbc_sublevel, cbc_points, grade_844, status, created_at, published_at, students(id, first_name, last_name, admission_number, assessment_number, photo_url, gender), subjects(name), classes(name, curriculum, grade_level, level, stream, stream_name), school_exams(name, type)';
+    const load = async (activeStudentJoin: boolean): Promise<any[]> => {
+      const selected = activeStudentJoin ? ensureActiveStudentEmbed(baseSelect) : baseSelect;
+      const allResults: any[] = [];
+      let from = 0;
+      while (true) {
+        let q = supabaseUntyped.from('results')
+          .select(selected)
+          .in('class_id', classIds)
+          .eq('term_id', termId)
+          .eq('school_id', user?.schoolId)
+          .order('created_at')
+          .order('id');
+        if (activeStudentJoin) q = q.or('is_active.eq.true,is_active.is.null,status.eq.graduated', { foreignTable: 'students' });
+        if (examId) q = q.eq('exam_id', examId);
+        const { data, error } = await q.range(from, from + pageSize - 1);
+        if (error) throw error;
+        const batch = (data || []) as any[];
+        allResults.push(...batch);
+        if (batch.length < pageSize) break;
+        from += pageSize;
+      }
+      return allResults;
+    };
+
+    const selectedExamMeta = exams.find((exam: any) => exam.id === examId);
+    if (selectedExamMeta?.type === 'combined') {
+      await materializeCombinedResults(user?.schoolId || '', selectedExamMeta.id, termId, classIds);
     }
-    return allResults;
+
+    // Prefer the active-student join, but do not turn valid legacy student rows
+    // into an empty report when their status/is_active metadata is inconsistent.
+    try {
+      const activeRows = await load(true);
+      if (activeRows.length) return activeRows;
+    } catch (error) {
+      console.warn('Active-student result join unavailable; using roster fallback:', error);
+    }
+
+    const fallbackRows = await load(false);
+    if (!fallbackRows.length) return [];
+    const studentIds = Array.from(new Set(fallbackRows.map((row: any) => row.student_id).filter(Boolean)));
+    if (!studentIds.length) return fallbackRows;
+    const roster = await fetchAllRows((from, to) => supabaseUntyped
+      .from('students')
+      .select('id, is_active, status, first_name, last_name, admission_number, assessment_number, photo_url, gender')
+      .eq('school_id', user?.schoolId)
+      .in('id', studentIds)
+      .order('id')
+      .range(from, to));
+    const rosterById = new Map(roster.map((student: any) => [student.id, student]));
+    return fallbackRows.map((row: any) => ({ ...row, students: row.students || rosterById.get(row.student_id) })).filter((row: any) => row.students || !baseSelect.includes('students('));
   };
 
   const fetchResultsForClassIds = async (classIds: string[], termId: string, examId?: string): Promise<any[]> =>
