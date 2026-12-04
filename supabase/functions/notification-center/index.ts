@@ -9,35 +9,107 @@ const RESELLER_AUDIENCES = new Set(["all_staff", "selected_groups", "specific_in
 const ADMIN_AUDIENCES = new Set(["all_staff", "specific_staff", "specific_individuals", "class_parents", "all_parents", "class_students", "all_students"]);
 const MAX_RECIPIENTS = 10000;
 const MAX_MESSAGE_LENGTH = 1800;
+const PUSH_CONCURRENCY = 25;
+const PUSH_TIME_BUDGET_MS = 60000;
 
 type Profile = { id: string; role: string; school_id: string | null; first_name?: string | null; last_name?: string | null; is_active?: boolean | null };
 type Recipient = { id: string; role: string; school_id?: string | null };
+type VapidKeys = { privateKey: string; publicKey: string; source: "environment" | "database" };
 
-function pushPrivateKey() {
-  return Deno.env.get("ANALYTICS_VAPID_PRIVATE_KEY") || Deno.env.get("VAPID_PRIVATE_KEY");
+function base64UrlBytes(value: string) {
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+  return bytes;
 }
 
-function normalizedPushPrivateKey() {
-  const raw = pushPrivateKey();
-  if (!raw) return null;
-  const normalized = String(raw).trim().replace(/\s+/g, "").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+// Secrets are frequently pasted with a trailing newline or surrounding spaces.
+// Accept base64url and standard base64, strip whitespace, and require a real
+// 32-byte P-256 scalar before using the value.
+function normalizeVapidPrivateKey(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const normalized = raw.trim().replace(/\s+/g, "").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
   if (!/^[A-Za-z0-9_-]{43}$/.test(normalized)) return null;
-  const bytes = Buffer.from(normalized, "base64url");
-  if (bytes.length !== 32) return null;
-  return normalized;
+  const bytes = base64UrlBytes(normalized);
+  return bytes.length === 32 ? normalized : null;
 }
 
-function pushConfiguration() {
-  const privateKey = normalizedPushPrivateKey();
-  if (!pushPrivateKey()) return { configured: false, public_key: null, warning: "ANALYTICS_VAPID_PRIVATE_KEY is not configured on the backend." };
-  if (!privateKey) return { configured: false, public_key: null, warning: "The backend VAPID private key is invalid." };
+function publicKeyFor(privateKey: string) {
+  const ecdh = createECDH("prime256v1");
+  ecdh.setPrivateKey(base64UrlBytes(privateKey));
+  return ecdh.getPublicKey().toString("base64url");
+}
+
+function generateVapidPair() {
+  const ecdh = createECDH("prime256v1");
+  ecdh.generateKeys();
+  return {
+    privateKey: ecdh.getPrivateKey().toString("base64url"),
+    publicKey: ecdh.getPublicKey().toString("base64url"),
+  };
+}
+
+function environmentVapidPrivateKey() {
+  for (const name of ["ANALYTICS_VAPID_PRIVATE_KEY", "VAPID_PRIVATE_KEY"]) {
+    const key = normalizeVapidPrivateKey(Deno.env.get(name));
+    if (!key) continue;
+    try {
+      publicKeyFor(key);
+      return key;
+    } catch {
+      console.warn(`Ignoring ${name}: not a valid P-256 private key.`);
+    }
+  }
+  return null;
+}
+
+let vapidKeysPromise: Promise<VapidKeys> | null = null;
+
+// The private key in the function secret wins when it is usable. Otherwise a
+// key pair is created once and kept in the service-role-only key store, so a
+// missing or corrupted secret can never break subscriptions or bulk sends.
+function loadVapidKeys(admin: any): Promise<VapidKeys> {
+  if (!vapidKeysPromise) {
+    vapidKeysPromise = resolveVapidKeys(admin).catch((error) => {
+      vapidKeysPromise = null;
+      throw error;
+    });
+  }
+  return vapidKeysPromise;
+}
+
+async function resolveVapidKeys(admin: any): Promise<VapidKeys> {
+  const environmentKey = environmentVapidPrivateKey();
+  if (environmentKey) {
+    return { privateKey: environmentKey, publicKey: publicKeyFor(environmentKey), source: "environment" };
+  }
+  const { data, error } = await admin.from("push_vapid_keys").select("private_key").eq("id", 1).maybeSingle();
+  if (error) throw new Error("Unable to read the push notification key store.");
+  const stored = normalizeVapidPrivateKey(data?.private_key);
+  if (stored) return { privateKey: stored, publicKey: publicKeyFor(stored), source: "database" };
+
+  const generated = generateVapidPair();
+  const { error: insertError } = await admin.from("push_vapid_keys").insert({
+    id: 1, public_key: generated.publicKey, private_key: generated.privateKey, created_at: new Date().toISOString(),
+  });
+  if (!insertError) return { privateKey: generated.privateKey, publicKey: generated.publicKey, source: "database" };
+
+  // Another instance may have created the pair first; always use the stored one.
+  const { data: raced, error: racedError } = await admin.from("push_vapid_keys").select("private_key").eq("id", 1).maybeSingle();
+  const racedKey = normalizeVapidPrivateKey(raced?.private_key);
+  if (racedError || !racedKey) throw new Error("Unable to initialize push notification keys.");
+  return { privateKey: racedKey, publicKey: publicKeyFor(racedKey), source: "database" };
+}
+
+async function pushConfiguration(admin: any) {
   try {
-    // Publish only the public half of the existing pair; do not rotate shared keys.
-    const ecdh = createECDH("prime256v1");
-    ecdh.setPrivateKey(Buffer.from(privateKey, "base64url"));
-    return { configured: true, public_key: ecdh.getPublicKey().toString("base64url"), warning: null };
-  } catch {
-    return { configured: false, public_key: null, warning: "The backend VAPID private key is invalid." };
+    const keys = await loadVapidKeys(admin);
+    return { configured: true, public_key: keys.publicKey, key_source: keys.source, warning: null as string | null };
+  } catch (error: any) {
+    console.error("Push configuration failed:", error?.message || error);
+    return { configured: false, public_key: null, key_source: null, warning: "Phone notifications are temporarily unavailable. Please try again later." };
   }
 }
 
@@ -290,20 +362,29 @@ async function pushOnlyToRecipients(admin: any, recipients: Recipient[], payload
       (row.p256dh || row.subscription?.keys?.p256dh) && (row.auth || row.subscription?.keys?.auth);
   });
   if (!eligible.length) return { attempted: 0, sent: 0, failed: 0, warning: null as string | null };
-  const privateKey = normalizedPushPrivateKey();
-  const config = pushConfiguration();
-  if (!privateKey || !config.configured) return { attempted: eligible.length, sent: 0, failed: eligible.length, warning: config.warning };
+  let keys: VapidKeys;
+  try {
+    keys = await loadVapidKeys(admin);
+  } catch {
+    return { attempted: eligible.length, sent: 0, failed: eligible.length, warning: "Phone notifications are temporarily unavailable; inbox messages were saved." };
+  }
   let sent = 0;
   let failed = 0;
   try {
-    webpush.setVapidDetails("https://zamifu.company", config.public_key!, privateKey);
+    webpush.setVapidDetails(Deno.env.get("VAPID_SUBJECT") || "mailto:admin@zamifu.company", keys.publicKey, keys.privateKey);
   } catch {
     return { attempted: eligible.length, sent: 0, failed: eligible.length, warning: "VAPID configuration is invalid." };
   }
   const message = JSON.stringify({ title: payload.title, body: payload.body, url: payload.url || "/" });
-  for (let start = 0; start < eligible.length; start += 8) {
-    const group = eligible.slice(start, start + 8);
-    const results = await Promise.all(group.map(async (row: any) => {
+  const deadline = Date.now() + PUSH_TIME_BUDGET_MS;
+  // A bounded worker pool keeps "All Schools" sends from opening thousands of
+  // sockets at once while still finishing well inside the function time limit.
+  let cursor = 0;
+  let stopped = false;
+  const worker = async () => {
+    while (!stopped && cursor < eligible.length) {
+      if (Date.now() > deadline) { stopped = true; break; }
+      const row = eligible[cursor++];
       const subscription = {
         endpoint: row.endpoint || row.subscription.endpoint,
         keys: {
@@ -317,18 +398,29 @@ async function pushOnlyToRecipients(admin: any, recipients: Recipient[], payload
       } catch (error: any) {
         failed++;
         const status = Number(error?.statusCode || error?.status || 0);
+        const reason = String(error?.body || error?.message || "").toLowerCase();
         console.warn("Analytics web push rejected", { status, user_id: row.user_id });
-        if (status === 404 || status === 410) {
+        // 404/410 are expired endpoints. A VAPID hash mismatch means the device
+        // subscribed with an older key; removing it lets the next app open rebind.
+        if (status === 404 || status === 410 || (status === 403 && reason.includes("mismatch"))) {
           await removeSubscription(admin, row.user_id, subscription.endpoint).catch(() => console.warn("Unable to remove an expired Analytics subscription"));
         }
       }
-    }));
-    void results;
-  }
-  return { attempted: eligible.length, sent, failed, warning: failed ? "Some push services rejected delivery. Enable alerts again on the affected devices; inbox messages are saved." : null };
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(PUSH_CONCURRENCY, eligible.length) }, worker));
+  const deferred = eligible.length - cursor;
+  const warning = deferred
+    ? `Some phone alerts are still queued (${deferred} of ${eligible.length}). Inbox messages were saved and delivery will retry on the next send.`
+    : failed
+      ? "Some push services rejected delivery. Enable alerts again on the affected devices; inbox messages are saved."
+      : null;
+  return { attempted: eligible.length, sent, failed, deferred, warning };
 }
 
 async function insertNotifications(admin: any, actor: Profile, school: any, audience: string, classId: string | null, recipients: Recipient[], title: string, message: string, type = "targeted_message", actionUrl: string | null = null) {
+  const byId = new Map(recipients.map((recipient) => [recipient.id, recipient]));
+  recipients = [...byId.values()];
   if (recipients.length > MAX_RECIPIENTS) throw new Error(`This audience is larger than the ${MAX_RECIPIENTS.toLocaleString()} recipient safety limit.`);
   if (!recipients.length) return { notifications_created: 0, push: { attempted: 0, sent: 0, failed: 0, warning: null } };
   const rows = recipients.map((recipient) => ({
@@ -451,7 +543,7 @@ Deno.serve(async (req: Request) => {
     const body = await req.json().catch(() => ({}));
     const action = String(body.action || "");
 
-    if (action === "push_config") return json({ ok: true, ...pushConfiguration() }, 200, headers);
+    if (action === "push_config") return json({ ok: true, ...(await pushConfiguration(admin)) }, 200, headers);
     if (action === "options") return json({ ok: true, ...(await getOptions(admin, userClient, actor, body.school_id)) }, 200, headers);
 
     if (action === "subscribe") {

@@ -109,7 +109,7 @@ export function usePWA() {
 export type PushResult = { ok: boolean; active: boolean; error: string | null; warning?: string | null };
 type PushOptions = { isCurrent?: () => boolean };
 type PushClient = Pick<SupabaseClient, 'auth' | 'functions'>;
-type PushResponse = { ok: boolean; configured?: boolean; public_key?: string | null; warning?: string | null; subscription_saved?: boolean; error?: string };
+type PushResponse = { ok: boolean; configured?: boolean; public_key?: string | null; key_source?: 'environment' | 'database' | null; warning?: string | null; subscription_saved?: boolean; error?: string };
 let pushOperation: Promise<unknown> = Promise.resolve();
 let cleanupPending = 0;
 

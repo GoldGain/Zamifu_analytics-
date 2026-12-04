@@ -292,7 +292,7 @@ function NotificationInbox({ userId }: { userId: string }) {
             {pushActive ? (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-medium text-emerald-800">Phone notifications are enabled on this device.</p>
-                <button type="button" onClick={() => void disablePush()} disabled={pushBusy} className="text-xs font-medium text-slate-600 underline underline-offset-2 disabled:opacity-50">{pushBusy ? 'Updating…' : 'Disable on this device'}</button>
+                <button type="button" onClick={() => void disablePush()} disabled={pushBusy} className="text-xs font-medium text-slate-600 underline underline-offset-2 disabled:opacity-50">{pushBusy ? 'Updating…' : 'Remove device subscription'}</button>
               </div>
             ) : (
               <div className="rounded-xl border border-blue-100 bg-blue-50 p-3">
