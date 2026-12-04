@@ -4,7 +4,7 @@ import webpush from "npm:web-push@3.6.7";
 
 const VAPID_PUBLIC_KEY = "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U";
 const STAFF_ROLES = ["teacher", "bursar", "store_keeper", "librarian"];
-const RESELLER_AUDIENCES = new Set(["all_staff", "admins_only", "teachers_only", "dos_only", "bursars_only", "librarians_only", "store_keepers_only", "parents_only", "students_only"]);
+const RESELLER_AUDIENCES = new Set(["all_staff", "selected_groups", "admins_only", "teachers_only", "dos_only", "bursars_only", "librarians_only", "store_keepers_only", "parents_only", "students_only"]);
 const ADMIN_AUDIENCES = new Set(["all_staff", "specific_staff", "specific_individuals", "class_parents", "all_parents", "class_students", "all_students"]);
 const MAX_RECIPIENTS = 10000;
 const MAX_MESSAGE_LENGTH = 1800;
@@ -161,6 +161,24 @@ async function resolveAudience(admin: any, actor: Profile, schoolId: string, aud
       parents_only: ["parent"],
       students_only: ["student"],
     };
+    if (audience === "selected_groups") {
+      if (!Array.isArray(userIds) || userIds.length === 0 || userIds.length > 20) throw new Error("Select at least one role group.");
+      const validGroupIds = new Set([...Object.keys(roles), "dos_only"]);
+      const groupIds = unique(userIds.filter((id): id is string => typeof id === "string" && validGroupIds.has(id)));
+      if (groupIds.length !== userIds.length) throw new Error("Invalid role group selection.");
+      const recipients = await profileRecipients(admin, schoolId, unique(groupIds.filter((id) => id !== "dos_only").flatMap((id) => roles[id])));
+      if (groupIds.includes("dos_only")) {
+        const teachers = await profileRecipients(admin, schoolId, ["teacher"]);
+        const { data: staffRows, error: staffError } = await admin.from("teachers")
+          .select("id, profile_id, is_dean_of_studies").eq("school_id", schoolId).eq("is_active", true);
+        if (staffError) throw staffError;
+        const { data: school, error: schoolError } = await admin.from("schools").select("dean_of_studies_id").eq("id", schoolId).maybeSingle();
+        if (schoolError) throw schoolError;
+        const dosIds = new Set((staffRows || []).filter((row: any) => row.is_dean_of_studies || row.id === school?.dean_of_studies_id).map((row: any) => row.profile_id));
+        recipients.push(...teachers.filter((teacher) => dosIds.has(teacher.id)));
+      }
+      return unique(recipients.map((recipient) => recipient.id)).map((id) => recipients.find((recipient) => recipient.id === id)!);
+    }
     return profileRecipients(admin, schoolId, roles[audience]);
   }
   if (actor.role !== "school_admin" || !ADMIN_AUDIENCES.has(audience)) throw new Error("That audience is not available to your role.");

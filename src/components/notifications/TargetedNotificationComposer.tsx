@@ -5,7 +5,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { supabaseUntyped } from '@/lib/supabase/client';
 
 type Mode = 'school-admin' | 'reseller';
-type Audience = 'all_staff' | 'specific_staff' | 'specific_individuals' | 'class_parents' | 'all_parents' | 'class_students' | 'all_students' | 'admins_only' | 'teachers_only' | 'dos_only' | 'bursars_only' | 'librarians_only' | 'store_keepers_only' | 'parents_only' | 'students_only';
+type Audience = 'all_staff' | 'specific_staff' | 'specific_individuals' | 'class_parents' | 'all_parents' | 'class_students' | 'all_students' | 'selected_groups' | 'admins_only' | 'teachers_only' | 'dos_only' | 'bursars_only' | 'librarians_only' | 'store_keepers_only' | 'parents_only' | 'students_only';
 type School = { id: string; name: string };
 type SchoolClass = { id: string; name: string; stream?: string | null; stream_name?: string | null };
 type StaffMember = { id: string; name: string; role: string };
@@ -20,6 +20,7 @@ const ADMIN_GROUPS: Array<{ id: Audience; label: string }> = [
   { id: 'all_students', label: 'All Students' },
 ];
 const RESELLER_GROUPS: Array<{ id: Audience; label: string }> = [
+  { id: 'selected_groups', label: 'Multiple role groups' },
   { id: 'all_staff', label: 'All Staff' },
   { id: 'admins_only', label: 'School Admins' },
   { id: 'teachers_only', label: 'Teachers Only' },
@@ -30,6 +31,12 @@ const RESELLER_GROUPS: Array<{ id: Audience; label: string }> = [
   { id: 'parents_only', label: 'Parents Only' },
   { id: 'students_only', label: 'Students Only' },
 ];
+const RESELLER_ROLE_GROUPS = [
+  { id: 'admins_only', label: 'All School Admins' }, { id: 'teachers_only', label: 'All Teachers' },
+  { id: 'dos_only', label: 'All Deans of Studies' }, { id: 'bursars_only', label: 'All Bursars' },
+  { id: 'librarians_only', label: 'All Librarians' }, { id: 'store_keepers_only', label: 'All Store Keepers' },
+  { id: 'parents_only', label: 'All Parents' }, { id: 'students_only', label: 'All Students' },
+] as const;
 
 async function requestError(error: any) {
   if (error?.context instanceof Response) {
@@ -51,6 +58,7 @@ export default function TargetedNotificationComposer({ mode }: { mode: Mode }) {
   const [audience, setAudience] = useState<Audience>('all_staff');
   const [classId, setClassId] = useState('');
   const [selectedStaffIds, setSelectedStaffIds] = useState<string[]>([]);
+  const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
   const [staffFilter, setStaffFilter] = useState('');
   const [individualIds, setIndividualIds] = useState<string[]>([]);
   const [title, setTitle] = useState('');
@@ -95,6 +103,7 @@ export default function TargetedNotificationComposer({ mode }: { mode: Mode }) {
     setAudience(next);
     setClassId('');
     setSelectedStaffIds([]);
+    setSelectedGroupIds([]);
     setIndividualIds([]);
     setStaffFilter('');
     setLastResult(null);
@@ -105,6 +114,7 @@ export default function TargetedNotificationComposer({ mode }: { mode: Mode }) {
     if (needsClass && !classId) { toast.error('Choose a class.'); return; }
     if (audience === 'specific_staff' && selectedStaffCount === 0) { toast.error('Select at least one staff member.'); return; }
     if (audience === 'specific_individuals' && selectedIndividualCount === 0) { toast.error('Select at least one individual.'); return; }
+    if (audience === 'selected_groups' && selectedGroupIds.length === 0) { toast.error('Select at least one role group.'); return; }
     if (!message.trim()) { toast.error('Enter a message.'); return; }
     setSending(true);
     try {
@@ -114,7 +124,7 @@ export default function TargetedNotificationComposer({ mode }: { mode: Mode }) {
           school_id: mode === 'school-admin' ? user?.schoolId : schoolId,
           audience,
           class_id: needsClass ? classId : null,
-          user_ids: audience === 'specific_staff' ? selectedStaffIds : audience === 'specific_individuals' ? individualIds : undefined,
+          user_ids: audience === 'specific_staff' ? selectedStaffIds : audience === 'specific_individuals' ? individualIds : audience === 'selected_groups' ? selectedGroupIds : undefined,
           title: title.trim() || undefined,
           message: message.trim(),
         },
@@ -165,6 +175,13 @@ export default function TargetedNotificationComposer({ mode }: { mode: Mode }) {
             </label>
           </div>
 
+          {mode === 'reseller' && audience === 'selected_groups' && <div className="grid gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2 lg:grid-cols-3">
+            {RESELLER_ROLE_GROUPS.map((group) => <label key={group.id} className="flex cursor-pointer items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm text-slate-700 shadow-sm">
+              <input type="checkbox" checked={selectedGroupIds.includes(group.id)} onChange={() => setSelectedGroupIds((current) => current.includes(group.id) ? current.filter((id) => id !== group.id) : [...current, group.id])} />
+              <span>{group.label}</span>
+            </label>)}
+          </div>}
+
           {needsClass && <label className="block text-sm font-semibold text-slate-700">Class
             <select value={classId} onChange={(event) => setClassId(event.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 px-3 py-2.5 font-normal">
               <option value="">Choose a class…</option>
@@ -204,8 +221,8 @@ export default function TargetedNotificationComposer({ mode }: { mode: Mode }) {
             <textarea value={message} onChange={(event) => setMessage(event.target.value)} maxLength={1800} rows={4} placeholder="Write the message recipients should see…" className="mt-2 w-full rounded-xl border border-slate-200 px-3 py-2.5 font-normal" />
           </label>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <span className="text-xs text-slate-500">{message.length}/1800 characters · {audience === 'specific_staff' ? `${selectedStaffCount} selected` : needsClass ? (classes.find((item) => item.id === classId)?.name || 'Select a class') : 'Active accounts in this group'}</span>
-            <button type="button" onClick={() => void send()} disabled={sending || (mode === 'reseller' && !schoolId) || (needsClass && !classId) || (audience === 'specific_staff' && !selectedStaffCount) || (audience === 'specific_individuals' && !selectedIndividualCount)} className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60">
+            <span className="text-xs text-slate-500">{message.length}/1800 characters · {audience === 'specific_staff' ? `${selectedStaffCount} selected` : audience === 'selected_groups' ? `${selectedGroupIds.length} role groups selected` : needsClass ? (classes.find((item) => item.id === classId)?.name || 'Select a class') : 'Active accounts in this group'}</span>
+            <button type="button" onClick={() => void send()} disabled={sending || (mode === 'reseller' && !schoolId) || (needsClass && !classId) || (audience === 'specific_staff' && !selectedStaffCount) || (audience === 'specific_individuals' && !selectedIndividualCount) || (audience === 'selected_groups' && !selectedGroupIds.length)} className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60">
               {sending ? <LoaderCircle size={16} className="animate-spin" /> : <Send size={16} />} Send portal notification
             </button>
           </div>

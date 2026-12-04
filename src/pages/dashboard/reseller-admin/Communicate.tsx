@@ -3,7 +3,7 @@ import { Loader2, MessageSquare, Send, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabaseUntyped } from '@/lib/supabase/client';
-import { sendBulkSMS, formatSmsDeliverySummary, summarizeSmsAttempts, type SmsDeliverySummary } from '@/lib/sms';
+import { normalizePhone, sendBulkSMS, formatSmsDeliverySummary, summarizeSmsAttempts, type SmsDeliverySummary } from '@/lib/sms';
 import TargetedNotificationComposer from '@/components/notifications/TargetedNotificationComposer';
 
 type Recipient = { id: string; school_id: string; name: string; role: 'School Admin' | 'Teacher' | 'DOS'; phone: string | null };
@@ -74,7 +74,9 @@ export default function ResellerCommunicate() {
     : [...new Set([...current, ...visibleRecipientIds])]);
 
   const send = async () => {
-    const chosen = visibleRecipients.filter((recipient) => selected.includes(recipient.id) && recipient.phone);
+    const chosen = [...new Map(visibleRecipients
+      .filter((recipient) => selected.includes(recipient.id) && recipient.phone)
+      .map((recipient) => [normalizePhone(recipient.phone as string), recipient] as const)).values()];
     if (!chosen.length) { toast.error('Select at least one recipient.'); return; }
     if (!message.trim()) { toast.error('Enter a message.'); return; }
     setSending(true);

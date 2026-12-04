@@ -93,7 +93,7 @@ function getLearnerLevelLabel(classData?: ResultsSmsClassData, fallbackClassName
   return className || 'Class';
 }
 
-function normalizePhone(phone: string): string {
+export function normalizePhone(phone: string): string {
   let normalizedPhone = phone.trim().replace(/\s/g, '');
   if (normalizedPhone.startsWith('0')) {
     normalizedPhone = '254' + normalizedPhone.slice(1);
@@ -267,11 +267,14 @@ export async function sendBulkSMS(
     return { success: false, error: 'Message is empty' };
   }
 
+  const uniqueRecipients = [...new Map(recipients
+    .filter((phone): phone is string => typeof phone === 'string' && phone.trim().length >= 10)
+    .map((phone) => [normalizePhone(phone), phone] as const)).values()];
   const results: any[] = [];
   let successCount = 0;
   let failCount = 0;
 
-  for (const phone of recipients) {
+  for (const phone of uniqueRecipients) {
     if (!phone || typeof phone !== 'string' || phone.trim().length < 10) {
       failCount++;
       results.push({ phone: phone || 'invalid', success: false, error: 'Invalid phone number' });
